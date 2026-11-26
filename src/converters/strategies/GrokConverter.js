@@ -9,6 +9,7 @@ import { countTextTokens } from '../../utils/token-utils.js';
 import { BaseConverter } from '../BaseConverter.js';
 import { MODEL_PROTOCOL_PREFIX } from '../../utils/common.js';
 import { ConverterFactory } from '../ConverterFactory.js';
+import { getModelDefaultSpec } from '../../providers/model-specs.js';
 
 /**
  * Grok转换器类
@@ -1486,15 +1487,19 @@ export class GrokConverter extends BaseConverter {
     toGeminiModelList(grokModels) {
         const models = Array.isArray(grokModels) ? grokModels : (grokModels?.models || grokModels?.data || []);
         return {
-            models: models.map(m => ({
-                name: `models/${m.id || m.name || (typeof m === 'string' ? m : '')}`,
-                version: "1.0",
-                displayName: m.display_name || m.name || m.id || (typeof m === 'string' ? m : ''),
-                description: m.description || `Grok model: ${m.name || m.id || (typeof m === 'string' ? m : '')}`,
-                inputTokenLimit: 131072,
-                outputTokenLimit: 8192,
-                supportedGenerationMethods: ["generateContent", "streamGenerateContent"]
-            }))
+            models: models.map(m => {
+                const modelId = m.id || m.name || (typeof m === 'string' ? m : '');
+                const spec = getModelDefaultSpec(modelId, 'grok-cli-oauth');
+                return {
+                    name: `models/${modelId}`,
+                    version: "1.0",
+                    displayName: m.display_name || m.name || m.id || (typeof m === 'string' ? m : ''),
+                    description: m.description || `Grok model: ${m.name || m.id || (typeof m === 'string' ? m : '')}`,
+                    inputTokenLimit: m.inputTokenLimit || spec.contextLength || 1000000,
+                    outputTokenLimit: m.outputTokenLimit || spec.maxOutputTokens || 131072,
+                    supportedGenerationMethods: ["generateContent", "streamGenerateContent"]
+                };
+            })
         };
     }
 }

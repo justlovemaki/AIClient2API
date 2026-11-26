@@ -1,0 +1,211 @@
+{
+  "protocolDefaults": {
+    "default": {
+      "maxOutputTokens": 8192,
+      "temperature": 1,
+      "topP": 0.95
+    },
+    "openai": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "openaiResponses": {
+      "contextLength": 400000,
+      "maxOutputTokens": 128000,
+      "temperature": 1,
+      "topP": 1
+    },
+    "claude": {
+      "contextLength": 200000,
+      "maxOutputTokens": 64000,
+      "temperature": 1,
+      "topP": 0.95
+    },
+    "gemini": {
+      "contextLength": 1048576,
+      "maxOutputTokens": 65536,
+      "temperature": 1,
+      "topP": 0.95
+    }
+  },
+  "families": {
+    "claude": [
+      {
+        "pattern": "^claude-(opus|sonnet|haiku|fable|mythos)-5(\\.\\d+)?|^claude-opus-4-[78]",
+        "spec": {
+          "contextLength": 1000000,
+          "maxOutputTokens": 128000,
+          "supportsTemperature": false,
+          "supportsTopP": false,
+          "mutuallyExclusiveSampling": true
+        }
+      },
+      {
+        "pattern": "^claude-(opus|sonnet)-4-6",
+        "spec": {
+          "contextLength": 1000000,
+          "maxOutputTokens": 128000,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true
+        }
+      },
+      {
+        "pattern": "^claude-(opus|sonnet|haiku)-4-5",
+        "spec": {
+          "contextLength": 200000,
+          "maxOutputTokens": 64000,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true
+        }
+      },
+      {
+        "pattern": "^claude-3-7-sonnet",
+        "spec": {
+          "contextLength": 200000,
+          "maxOutputTokens": 64000,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true
+        }
+      },
+      {
+        "pattern": "^claude-3-5-",
+        "spec": {
+          "contextLength": 200000,
+          "maxOutputTokens": 8192,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true
+        }
+      },
+      {
+        "pattern": "^claude-3-",
+        "spec": {
+          "contextLength": 200000,
+          "maxOutputTokens": 4096,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true
+        }
+      }
+    ],
+    "openai": [
+      {
+        "pattern": "^gpt-(5\\.6|6(\\.\\d+)?)(-|$)",
+        "spec": {
+          "contextLength": 1050000,
+          "maxOutputTokens": 128000,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^gpt-5\\.4",
+        "spec": {
+          "contextLength": 1050000,
+          "maxOutputTokens": 128000,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^gpt-5",
+        "spec": {
+          "contextLength": 400000,
+          "maxOutputTokens": 128000,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^gpt-4\\.1",
+        "spec": {
+          "contextLength": 1047576,
+          "maxOutputTokens": 32768,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^gpt-4o",
+        "spec": {
+          "contextLength": 128000,
+          "maxOutputTokens": 16384,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^o[134](-|$)",
+        "spec": {
+          "contextLength": 200000,
+          "maxOutputTokens": 100000,
+          "temperature": 1,
+          "topP": 1
+        }
+      }
+    ],
+    "gemini": [
+      {
+        "pattern": "^gemini-4-",
+        "spec": {
+          "contextLength": 1048576,
+          "maxOutputTokens": 65536,
+          "temperature": 1,
+          "topP": 0.95
+        }
+      },
+      {
+        "pattern": "^gemini-(2\\.5|3(\\.\\d+)?)-",
+        "spec": {
+          "contextLength": 1048576,
+          "maxOutputTokens": 65536,
+          "temperature": 1,
+          "topP": 0.95
+        }
+      }
+    ],
+    "grok": [
+      {
+        "pattern": "^grok-(4\\.[567]|build-0\\.1)",
+        "spec": {
+          "contextLength": 500000,
+          "maxOutputTokens": 131072,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^grok-(4\\.20|4\\.3)",
+        "spec": {
+          "contextLength": 1000000,
+          "maxOutputTokens": 131072,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^grok-4(\\.1)?(-|$)",
+        "spec": {
+          "contextLength": 256000,
+          "maxOutputTokens": 65536,
+          "temperature": 1,
+          "topP": 1
+        }
+      },
+      {
+        "pattern": "^grok-3",
+        "spec": {
+          "contextLength": 131072,
+          "maxOutputTokens": 16384,
+          "temperature": 1,
+          "topP": 1
+        }
+      }
+    ]
+  }
+}

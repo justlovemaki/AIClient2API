@@ -14,6 +14,7 @@ import open from 'open';
 import { configureTLSSidecar } from '../../utils/proxy-utils.js';
 import { formatExpiryTime, isRetryableNetworkError, formatExpiryLog, getRetryAfterMs, normalizeProviderErrorMessage } from '../../utils/common.js';
 import { getProviderModels } from '../provider-models.js';
+import { getModelDefaultSpec, PROVIDER_MODEL_SPECS } from '../model-specs.js';
 import { handleGeminiAntigravityOAuth } from '../../auth/oauth-handlers.js';
 import { getProxyConfigForProvider, getGoogleAuthProxyConfig, isTLSSidecarEnabledForProvider } from '../../utils/proxy-utils.js';
 import { cleanJsonSchemaProperties } from '../../converters/utils.js';
@@ -124,177 +125,7 @@ const ANTIGRAVITY_CLIENT_MODEL_THINKING_LEVEL = {
     'gemini-3.8-flash-low': 'low'
 };
 
-const ANTIGRAVITY_MODEL_METADATA = {
-    'gemini-4-argon-low': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-argon-medium': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-argon-high': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-carbon-low': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-carbon-medium': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-carbon-high': {
-        thinking: { levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-4-hydrogen-low': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-medium': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-high': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-xhigh': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-sonar': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-tiered-high': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-hydrogen-tiered-xhigh': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-neon-low': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-neon-medium': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-neon-high': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'gemini-4-neon-xhigh': {
-        thinking: { levels: ['low', 'medium', 'high', 'xhigh'] }
-    },
-    'claude-opus-4-6-thinking': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-sonnet-4-6': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-opus-5-5-low': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-opus-5-5-medium': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-opus-5-5-high': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-sonnet-5-5-low': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-sonnet-5-5-medium': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'claude-sonnet-5-5-high': {
-        maxOutputTokens: 64000,
-        thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-    },
-    'gemini-3-flash': {
-        maxOutputTokens: 65536,
-        thinking: { min: 128, max: 32768, dynamicAllowed: true, levels: ['minimal', 'low', 'medium', 'high'] }
-    },
-    'gemini-3-pro-high': {
-        maxOutputTokens: 65535,
-        thinking: { min: 128, max: 32768, dynamicAllowed: true, levels: ['low', 'high'] }
-    },
-    'gemini-3-pro-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 128, max: 32768, dynamicAllowed: true, levels: ['low', 'high'] }
-    },
-    'gemini-3.1-flash-image': {
-        thinking: { min: 128, max: 32768, dynamicAllowed: true, levels: ['minimal', 'high'] }
-    },
-    'gemini-pro-agent': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.1-pro-high': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.1-pro-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gpt-oss-120b-medium': {
-        maxOutputTokens: 32768
-    },
-    'gemini-3.1-flash-lite': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, zeroAllowed: true, dynamicAllowed: true, levels: ['minimal', 'low', 'medium', 'high'] }
-    },
-    'gemini-3.5-flash-lite': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, zeroAllowed: true, dynamicAllowed: true, levels: ['minimal', 'low', 'medium', 'high'] }
-    },
-    'gemini-3.5-flash-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.6-flash-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.6-flash-medium': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.6-flash-high': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.7-flash-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.7-flash-medium': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.7-flash-high': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.8-flash-low': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.8-flash-medium': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.8-flash-high': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-3.8-flash-tiered': {
-        maxOutputTokens: 65535,
-        thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-    },
-    'gemini-2.5-pro': {
-        maxOutputTokens: 65535,
-        thinking: { min: 128, max: 32768, dynamicAllowed: true }
-    }
-};
+const ANTIGRAVITY_MODEL_METADATA = PROVIDER_MODEL_SPECS[MODEL_PROVIDER.ANTIGRAVITY]?.exact || {};
 
 function normalizeAntigravityModelId(modelName) {
     if (!modelName || typeof modelName !== 'string') return '';
@@ -367,40 +198,17 @@ export function expandAntigravityClientModels(upstreamModel, { includeUnlisted =
 
 function getAntigravityModelMetadata(modelName) {
     const upstreamModel = resolveAntigravityUpstreamModel(modelName);
-    const exact = ANTIGRAVITY_MODEL_METADATA[upstreamModel] || ANTIGRAVITY_MODEL_METADATA[stripModelSuffix(modelName)];
-    if (exact) return exact;
+    const normalizedUpstream = (upstreamModel || '').toLowerCase();
+    const normalizedBase = stripModelSuffix(modelName).toLowerCase();
 
-    const normalized = (upstreamModel || stripModelSuffix(modelName)).toLowerCase();
-    if (!normalized) return null;
-
-    if (normalized.startsWith('claude-')) {
-        return {
-            maxOutputTokens: 64000,
-            thinking: { min: 1024, max: 64000, zeroAllowed: true, dynamicAllowed: true }
-        };
+    const exact = ANTIGRAVITY_MODEL_METADATA[normalizedUpstream] || ANTIGRAVITY_MODEL_METADATA[normalizedBase];
+    if (exact && (exact.maxOutputTokens || exact.thinking)) {
+        return exact;
     }
 
-    if (/^gemini-4-/.test(normalized)) {
-        const levels = /(hydrogen|neon)/.test(normalized)
-            ? ['low', 'medium', 'high', 'xhigh']
-            : ['low', 'medium', 'high'];
-        return {
-            thinking: { levels }
-        };
-    }
-
-    if (/^gemini-3(\.\d+)?-flash/.test(normalized)) {
-        return {
-            maxOutputTokens: 65535,
-            thinking: { min: 1, max: 65535, dynamicAllowed: true, levels: ['low', 'medium', 'high'] }
-        };
-    }
-
-    if (/^gemini-2\.5-/.test(normalized)) {
-        return {
-            maxOutputTokens: 65535,
-            thinking: { min: 128, max: 32768, dynamicAllowed: true }
-        };
+    const spec = getModelDefaultSpec(upstreamModel || modelName, MODEL_PROVIDER.ANTIGRAVITY);
+    if (spec && (spec.thinking || spec.maxOutputTokens)) {
+        return spec;
     }
 
     return null;
@@ -1721,14 +1529,15 @@ export class AntigravityApiService {
                     word.charAt(0).toUpperCase() + word.slice(1)
                 ).join(' ');
                 const metadata = getAntigravityModelMetadata(modelId);
+                const spec = getModelDefaultSpec(modelId, MODEL_PROVIDER.ANTIGRAVITY);
 
                 const modelInfo = {
                     name: `models/${modelId}`,
                     version: '1.0.0',
                     displayName: displayName,
                     description: `Antigravity model: ${modelId}`,
-                    inputTokenLimit: 1024000,
-                    outputTokenLimit: metadata?.maxOutputTokens || 65535,
+                    inputTokenLimit: spec.contextLength || 1048576,
+                    outputTokenLimit: metadata?.maxOutputTokens || spec.maxOutputTokens || 65536,
                     supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
                     object: 'model',
                     created: now,

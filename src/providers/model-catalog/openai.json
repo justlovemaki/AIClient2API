@@ -1,0 +1,145 @@
+{
+  "openai-custom": {
+    "defaults": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "atlascloud": {
+    "defaults": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "qiniu": {
+    "defaults": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "apimart": {
+    "defaults": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "fenno": {
+    "defaults": {
+      "contextLength": 128000,
+      "maxOutputTokens": 16384,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "openaiResponses-custom": {
+    "defaults": {
+      "contextLength": 400000,
+      "maxOutputTokens": 128000,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {}
+  },
+  "openai-codex-oauth": {
+    "defaults": {
+      "contextLength": 1050000,
+      "maxOutputTokens": 128000,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai"],
+    "models": {
+      "gpt-5.6-luna": {},
+      "gpt-6.2-astra": {},
+      "gpt-6.2-sol": {},
+      "gpt-6.1-sol": {},
+      "gpt-6.1-terra": {},
+      "gpt-6-astra": {},
+      "gpt-6-sol": {},
+      "gpt-6-luna": {},
+      "gpt-5.6-sol": {},
+      "gpt-5.6-terra": {},
+      "gpt-image-2": {}
+    }
+  },
+  "openai-qwen-oauth": {
+    "defaults": {
+      "contextLength": 131072,
+      "maxOutputTokens": 8192,
+      "temperature": 0.7,
+      "topP": 0.8
+    },
+    "models": {
+      "coder-model": { "contextLength": 131072, "maxOutputTokens": 8192 },
+      "vision-model": { "contextLength": 32768, "maxOutputTokens": 8192 },
+      "qwen3-coder-plus": { "contextLength": 1048576, "maxOutputTokens": 65536 },
+      "qwen3-coder-flash": { "contextLength": 1048576, "maxOutputTokens": 65536 }
+    }
+  },
+  "openai-iflow": {
+    "defaults": {
+      "contextLength": 131072,
+      "maxOutputTokens": 8192,
+      "temperature": 0.7,
+      "topP": 0.95
+    },
+    "models": {
+      "iflow-rome-30ba3b": {},
+      "qwen3-coder-plus": { "contextLength": 1048576, "maxOutputTokens": 65536 },
+      "qwen3-max": { "contextLength": 262144, "maxOutputTokens": 65536 },
+      "qwen3-max-preview": { "contextLength": 262144, "maxOutputTokens": 65536 },
+      "qwen3-vl-plus": { "contextLength": 131072, "maxOutputTokens": 32768 },
+      "qwen3-235b-a22b-thinking-2507": { "contextLength": 131072, "maxOutputTokens": 32768 },
+      "qwen3-235b-a22b-instruct": { "contextLength": 131072, "maxOutputTokens": 32768 },
+      "qwen3-235b": { "contextLength": 131072, "maxOutputTokens": 16384 },
+      "qwen3-32b": { "contextLength": 131072, "maxOutputTokens": 16384 },
+      "kimi-k2-0905": { "contextLength": 262144, "maxOutputTokens": 32768 },
+      "kimi-k2": { "contextLength": 131072, "maxOutputTokens": 16384 },
+      "kimi-k2.5": { "contextLength": 262144, "maxOutputTokens": 32768 },
+      "glm-4.6": { "contextLength": 200000, "maxOutputTokens": 131072 },
+      "glm-4.7": { "contextLength": 200000, "maxOutputTokens": 131072 },
+      "glm-5": { "contextLength": 200000, "maxOutputTokens": 131072 },
+      "deepseek-v3.2": { "contextLength": 131072, "maxOutputTokens": 65536 },
+      "deepseek-r1": { "contextLength": 131072, "maxOutputTokens": 65536 },
+      "deepseek-v3": { "contextLength": 131072, "maxOutputTokens": 16384 },
+      "minimax-m2.1": { "contextLength": 204800, "maxOutputTokens": 65536 },
+      "minimax-m2.5": { "contextLength": 204800, "maxOutputTokens": 65536 }
+    }
+  },
+  "forward-api": {
+    "defaults": {},
+    "models": {}
+  },
+  "github-copilot": {
+    "defaults": {
+      "contextLength": 1047576,
+      "maxOutputTokens": 32768,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["openai", "claude", "gemini"],
+    "models": {
+      "gpt-4.1": {},
+      "auto": {}
+    }
+  }
+}

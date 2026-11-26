@@ -9,6 +9,7 @@ import { ProviderStrategyFactory } from './provider-strategies.js';
 import { clearRequestSystemPrompts, replaceRequestSystemPrompts } from './system-prompt-replacements.js';
 import { getPluginManager } from '../core/plugin-manager.js';
 import { MODEL_PROTOCOL_PREFIX, MODEL_PROVIDER } from './constants.js';
+import { getModelDefaultSpec } from '../providers/model-specs.js';
 
 // ==================== 时间与时区 ====================
 
@@ -498,17 +499,17 @@ function appendCustomModelsToModelList(clientModelList, customEntries, providerT
                 return;
             }
 
+            const modelSpec = getModelDefaultSpec(entry.modelId || entry.id, entry.provider || providerType);
             const modelResponse = {
                 name: `models/${entry.id}`,
                 baseModelId: entry.id,
                 version: 'v1',
                 displayName: entry.config.name || entry.id,
                 description: entry.config.description || `Model ${entry.modelId} provided by ${entry.provider || providerType}`,
+                inputTokenLimit: hasMetadataValue(entry.config.contextLength) ? entry.config.contextLength : modelSpec.contextLength,
+                outputTokenLimit: hasMetadataValue(entry.config.maxTokens) ? entry.config.maxTokens : modelSpec.maxOutputTokens,
                 supportedGenerationMethods: ['generateContent', 'countTokens']
             };
-
-            if (hasMetadataValue(entry.config.contextLength)) modelResponse.inputTokenLimit = entry.config.contextLength;
-            if (hasMetadataValue(entry.config.maxTokens)) modelResponse.outputTokenLimit = entry.config.maxTokens;
 
             models.push(modelResponse);
         });
@@ -1988,19 +1989,20 @@ export async function handleModelListRequest(req, res, service, endpointType, CO
                 return {
                     models: models.map(modelId => {
                         const customConfig = getCustomModelConfig(modelId, providerType);
+                        const modelSpec = getModelDefaultSpec(customConfig?.actualModel || modelId, providerType);
                         const modelResponse = {
                             name: `models/${modelId}`,
                             baseModelId: modelId,
                             version: 'v1',
                             displayName: modelId,
                             description: `Model ${modelId} provided by ${providerType}`,
+                            inputTokenLimit: customConfig?.contextLength || modelSpec.contextLength,
+                            outputTokenLimit: customConfig?.maxTokens || modelSpec.maxOutputTokens,
                             supportedGenerationMethods: ['generateContent', 'countTokens']
                         };
                         
-                        if (customConfig) {
-                            if (customConfig.contextLength) modelResponse.inputTokenLimit = customConfig.contextLength;
-                            if (customConfig.maxTokens) modelResponse.outputTokenLimit = customConfig.maxTokens;
-                            if (customConfig.description) modelResponse.description = customConfig.description;
+                        if (customConfig?.description) {
+                            modelResponse.description = customConfig.description;
                         }
                         
                         return modelResponse;
@@ -2310,6 +2312,7 @@ export function extractPromptText(requestBody, provider) {
 function _applyCustomModelParameters(requestBody, customConfig, provider) {
     const protocol = getProtocolPrefix(provider);
     const hasConfiguredValue = (value) => value !== undefined && value !== null;
+    const modelSpec = getModelDefaultSpec(customConfig.actualModel || requestBody.model, provider);
 
     // 参数映射表
     const mappings = {
@@ -2345,8 +2348,43 @@ function _applyCustomModelParameters(requestBody, customConfig, provider) {
         logger.debug(`[Custom Model] Applied nested parameter ${path}=${value}`);
     };
 
-    // 应用配置
+    // Claude 新模型可能禁用采样参数，Claude 4.5/4.6 则要求 temperature 与 top_p 互斥。
+    // 自定义值优先于客户端值：只配置其中一个时，移除冲突的另一个参数。
+    if (protocol === MODEL_PROTOCOL_PREFIX.CLAUDE) {
+        const hasCustomTemperature = hasConfiguredValue(customConfig.temperature);
+        const hasCustomTopP = hasConfiguredValue(customConfig.topP);
+
+        if (modelSpec.supportsTemperature === false) {
+            delete requestBody.temperature;
+        } else if (hasCustomTemperature) {
+            requestBody.temperature = customConfig.temperature;
+            logger.debug(`[Custom Model] Applied temperature=${customConfig.temperature} to Claude request`);
+        }
+
+        if (modelSpec.supportsTopP === false) {
+            delete requestBody.top_p;
+        } else if (hasCustomTopP && !(modelSpec.mutuallyExclusiveSampling && hasCustomTemperature)) {
+            requestBody.top_p = customConfig.topP;
+            logger.debug(`[Custom Model] Applied topP=${customConfig.topP} to Claude request`);
+        }
+
+        if (modelSpec.mutuallyExclusiveSampling) {
+            if (hasCustomTemperature) {
+                delete requestBody.top_p;
+            } else if (hasCustomTopP) {
+                delete requestBody.temperature;
+            } else if (requestBody.temperature !== undefined && requestBody.top_p !== undefined) {
+                delete requestBody.top_p;
+            }
+        }
+    }
+
+    // 应用其余配置。Claude 的采样参数已在上方按模型约束处理。
     Object.keys(mappings).forEach(key => {
+        if (protocol === MODEL_PROTOCOL_PREFIX.CLAUDE && (key === 'temperature' || key === 'topP')) {
+            return;
+        }
+
         const value = customConfig[key];
         const targetPath = mappings[key][protocol];
         

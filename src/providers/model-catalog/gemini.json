@@ -1,0 +1,145 @@
+{
+  "gemini-cli-oauth": {
+    "defaults": {
+      "contextLength": 1048576,
+      "maxOutputTokens": 65536,
+      "temperature": 1,
+      "topP": 0.95
+    },
+    "families": ["gemini"],
+    "models": {
+      "gemini-3-flash-preview": {},
+      "gemini-2.5-flash": {},
+      "gemini-2.5-flash-lite": {},
+      "gemini-2.5-pro": {},
+      "gemini-3-pro-preview": {},
+      "gemini-3.1-pro-preview": {},
+      "gemini-3.1-flash-lite-preview": {},
+      "gemini-3.5-flash": {},
+      "gemini-3.6-flash": {},
+      "gemini-3.7-flash": {},
+      "gemini-3.8-flash": {}
+    }
+  },
+  "gemini-antigravity": {
+    "defaults": {
+      "contextLength": 1048576,
+      "maxOutputTokens": 65536,
+      "temperature": 1,
+      "topP": 0.95
+    },
+    "families": ["gemini"],
+    "rules": [
+      {
+        "pattern": "^(gemini-)?claude-(opus|sonnet|haiku|fable|mythos)-5(\\.\\d+)?|^(gemini-)?claude-opus-4-[78]",
+        "spec": {
+          "contextLength": 1000000,
+          "maxOutputTokens": 64000,
+          "supportsTemperature": false,
+          "supportsTopP": false,
+          "mutuallyExclusiveSampling": true,
+          "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true }
+        }
+      },
+      {
+        "pattern": "^(gemini-)?claude-",
+        "spec": {
+          "contextLength": 1000000,
+          "maxOutputTokens": 64000,
+          "supportsTemperature": true,
+          "supportsTopP": true,
+          "mutuallyExclusiveSampling": true,
+          "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true }
+        }
+      },
+      {
+        "pattern": "^gemini-4-(hydrogen|neon)",
+        "spec": {
+          "thinking": { "levels": ["low", "medium", "high", "xhigh"] }
+        }
+      },
+      {
+        "pattern": "^gemini-4-",
+        "spec": {
+          "thinking": { "levels": ["low", "medium", "high"] }
+        }
+      },
+      {
+        "pattern": "^gemini-3(\\.\\d+)?-flash",
+        "spec": {
+          "maxOutputTokens": 65536,
+          "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] }
+        }
+      },
+      {
+        "pattern": "^gemini-2\\.5-",
+        "spec": {
+          "maxOutputTokens": 65536,
+          "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true }
+        }
+      }
+    ],
+    "models": {
+      "gemini-4-argon": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-argon-low": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-argon-high": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-carbon": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-carbon-low": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-carbon-high": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-hydrogen": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-low": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-high": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-xhigh": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-sonar": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-tiered-high": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-hydrogen-tiered-xhigh": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-neon": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-neon-low": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-neon-high": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-neon-xhigh": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-3-flash": { "maxOutputTokens": 65536, "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true, "levels": ["minimal", "low", "medium", "high"] } },
+      "gemini-3.5-flash-lite": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "zeroAllowed": true, "dynamicAllowed": true, "levels": ["minimal", "low", "medium", "high"] } },
+      "gemini-3.5-flash-low": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.5-flash-high": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.6-flash": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.6-flash-low": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.6-flash-medium": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.6-flash-high": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.7-flash": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.7-flash-low": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.7-flash-medium": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.7-flash-high": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.8-flash": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.8-flash-low": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.8-flash-medium": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.8-flash-high": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.8-flash-tiered": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.1-pro-low": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.1-pro-high": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } },
+      "gemini-3.1-flash-image": { "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true, "levels": ["minimal", "high"] } },
+      "gemini-3.1-flash-lite": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "zeroAllowed": true, "dynamicAllowed": true, "levels": ["minimal", "low", "medium", "high"] } },
+      "gemini-2.5-pro": { "maxOutputTokens": 65536, "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true } },
+      "gemini-2.5-flash": {},
+      "gemini-2.5-flash-lite": {},
+      "gemini-2.5-flash-thinking": {},
+      "gemini-claude-sonnet-4-6": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": true, "supportsTopP": true, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-opus-4-6-thinking": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": true, "supportsTopP": true, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-sonnet-5-5-low": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-sonnet-5-5-medium": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-sonnet-5-5-high": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-opus-5-5-low": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-opus-5-5-medium": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gemini-claude-opus-5-5-high": { "contextLength": 1000000, "maxOutputTokens": 64000, "supportsTemperature": false, "supportsTopP": false, "mutuallyExclusiveSampling": true, "thinking": { "min": 1024, "max": 64000, "zeroAllowed": true, "dynamicAllowed": true } },
+      "gpt-oss-120b-medium": { "contextLength": 131072, "maxOutputTokens": 32768 }
+    },
+    "extraMetadata": {
+      "gemini-4-argon-medium": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-carbon-medium": { "thinking": { "levels": ["low", "medium", "high"] } },
+      "gemini-4-hydrogen-medium": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-4-neon-medium": { "thinking": { "levels": ["low", "medium", "high", "xhigh"] } },
+      "gemini-3-pro-high": { "maxOutputTokens": 65536, "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true, "levels": ["low", "high"] } },
+      "gemini-3-pro-low": { "maxOutputTokens": 65536, "thinking": { "min": 128, "max": 32768, "dynamicAllowed": true, "levels": ["low", "high"] } },
+      "gemini-pro-agent": { "maxOutputTokens": 65536, "thinking": { "min": 1, "max": 65536, "dynamicAllowed": true, "levels": ["low", "medium", "high"] } }
+    }
+  }
+}

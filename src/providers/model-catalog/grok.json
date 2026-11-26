@@ -1,0 +1,53 @@
+{
+  "grok-cli-oauth": {
+    "defaults": {
+      "contextLength": 1000000,
+      "maxOutputTokens": 131072,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["grok"],
+    "models": {
+      "grok-build-0.1": {},
+      "grok-imagine-image-quality": {},
+      "grok-imagine-image": {},
+      "grok-imagine-image-pro": {},
+      "grok-imagine-video": {},
+      "grok-imagine-video-1.5-preview": {},
+      "grok-imagine-video-1.5-2026-05-30": {},
+      "grok-4.6": {},
+      "grok-4.5": {},
+      "grok-4.3": {},
+      "grok-4.20-0309-reasoning": {},
+      "grok-4.20-0309-non-reasoning": {},
+      "grok-4.20-multi-agent-0309": {},
+      "grok-4": {},
+      "grok-4-fast": {},
+      "grok-3-mini": {},
+      "grok-3-mini-fast": {},
+      "grok-3": {}
+    }
+  },
+  "grok-web": {
+    "defaults": {
+      "contextLength": 1000000,
+      "maxOutputTokens": 131072,
+      "temperature": 1,
+      "topP": 1
+    },
+    "families": ["grok"],
+    "models": {
+      "grok-4.1-mini": {},
+      "grok-4.1-thinking": {},
+      "grok-4.20": {},
+      "grok-4.20-auto": {},
+      "grok-4.20-fast": {},
+      "grok-4.20-expert": {},
+      "grok-4.20-heavy": {},
+      "grok-imagine-1.0": {},
+      "grok-imagine-1.0-edit": {},
+      "grok-imagine-1.0-fast": {},
+      "grok-imagine-1.0-fast-edit": {}
+    }
+  }
+}

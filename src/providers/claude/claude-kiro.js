@@ -9,6 +9,7 @@ import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
 import { getProviderModels } from '../provider-models.js';
+import { getModelDefaultSpec } from '../model-specs.js';
 import { 
     countTextTokens as countTextTokensUtil, 
     estimateInputTokens as estimateInputTokensUtil, 
@@ -223,27 +224,6 @@ function normalizeKiroToolInput(input) {
     return String(input);
 }
 
-// Per-model context window sizes for accurate token estimation
-const MODEL_CONTEXT_TOKENS = {
-    "gpt-5.6-sol": 1000000,
-    "gpt-5.6-terra": 1000000,
-    "gpt-5.6-luna": 1000000,
-    "claude-opus-5-5": 1000000,
-    "claude-sonnet-5-5": 1000000,
-    "claude-sonnet-5": 1000000,
-    "claude-opus-5": 1000000,
-    "claude-opus-4-8": 1000000,
-    "claude-opus-4-7": 1000000,
-    "claude-opus-4-6": 1000000,
-    "claude-opus-4-5": 1000000,
-    "claude-opus-4-5-20251101": 1000000,
-    "claude-sonnet-4-6": 200000,
-    "claude-sonnet-4-5": 200000,
-    "claude-sonnet-4-5-20250929": 200000,
-    "claude-haiku-4-5": 200000,
-    "claude-haiku-4-5-20251001": 200000,
-};
-
 function normalizeContextLength(value) {
     if (value === undefined || value === null || value === '') {
         return null;
@@ -275,7 +255,17 @@ function getContextTokensForModel(model, config = {}, fallbackModel = null) {
         return configuredModelContextLength;
     }
 
-    return MODEL_CONTEXT_TOKENS[model] || MODEL_CONTEXT_TOKENS[fallbackModel] || KIRO_CONSTANTS.TOTAL_CONTEXT_TOKENS;
+    const spec = getModelDefaultSpec(model, MODEL_PROVIDER.KIRO_API);
+    if (spec?.contextLength) {
+        return spec.contextLength;
+    }
+    if (fallbackModel) {
+        const fallbackSpec = getModelDefaultSpec(fallbackModel, MODEL_PROVIDER.KIRO_API);
+        if (fallbackSpec?.contextLength) {
+            return fallbackSpec.contextLength;
+        }
+    }
+    return KIRO_CONSTANTS.TOTAL_CONTEXT_TOKENS;
 }
 // 从 provider-models.js 获取支持的模型列表
 const KIRO_MODELS = getProviderModels(MODEL_PROVIDER.KIRO_API);

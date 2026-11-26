@@ -14,9 +14,8 @@ import {
     describeSignature,
     GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
     GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
-    OPENAI_DEFAULT_MAX_TOKENS,
-    OPENAI_DEFAULT_TEMPERATURE,
-    OPENAI_DEFAULT_TOP_P
+    getModelDefaultSpec,
+    getOpenAIDefaultMaxTokens
 } from '../utils.js';
 import {MODEL_PROTOCOL_PREFIX} from '../../utils/common.js';
 import {
@@ -273,11 +272,15 @@ export class ClaudeConverter extends BaseConverter {
         const openaiRequest = {
             model: claudeRequest.model,
             messages: openaiMessages,
-            max_tokens: checkAndAssignOrDefault(claudeRequest.max_tokens, OPENAI_DEFAULT_MAX_TOKENS),
-            temperature: checkAndAssignOrDefault(claudeRequest.temperature, OPENAI_DEFAULT_TEMPERATURE),
-            top_p: checkAndAssignOrDefault(claudeRequest.top_p, OPENAI_DEFAULT_TOP_P),
+            max_tokens: checkAndAssignOrDefault(claudeRequest.max_tokens, getOpenAIDefaultMaxTokens(claudeRequest.model)),
             stream: claudeRequest.stream,
         };
+        if (claudeRequest.temperature !== undefined) {
+            openaiRequest.temperature = claudeRequest.temperature;
+        }
+        if (claudeRequest.top_p !== undefined) {
+            openaiRequest.top_p = claudeRequest.top_p;
+        }
 
         // 处理工具
         if (claudeRequest.tools) {
@@ -728,15 +731,19 @@ export class ClaudeConverter extends BaseConverter {
     toGeminiModelList(claudeModels) {
         const models = claudeModels.models || [];
         return {
-            models: models.map(m => ({
-                name: `models/${m.id || m.name}`,
-                version: m.version || "1.0.0",
-                displayName: m.displayName || m.id || m.name,
-                description: m.description || `A generative model for text and chat generation. ID: ${m.id || m.name}`,
-                inputTokenLimit: m.inputTokenLimit || GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
-                outputTokenLimit: m.outputTokenLimit || GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
-                supportedGenerationMethods: m.supportedGenerationMethods || ["generateContent", "streamGenerateContent"]
-            }))
+            models: models.map(m => {
+                const modelId = m.id || m.name;
+                const spec = getModelDefaultSpec(modelId, 'claude-custom');
+                return {
+                    name: `models/${modelId}`,
+                    version: m.version || "1.0.0",
+                    displayName: m.displayName || modelId,
+                    description: m.description || `A generative model for text and chat generation. ID: ${modelId}`,
+                    inputTokenLimit: m.inputTokenLimit || spec.contextLength || GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
+                    outputTokenLimit: m.outputTokenLimit || spec.maxOutputTokens || GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+                    supportedGenerationMethods: m.supportedGenerationMethods || ["generateContent", "streamGenerateContent"]
+                };
+            })
         };
     }
 

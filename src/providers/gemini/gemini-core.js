@@ -11,6 +11,7 @@ import open from 'open';
 import { configureTLSSidecar } from '../../utils/proxy-utils.js';
 import { API_ACTIONS, formatExpiryTime, isRetryableNetworkError, formatExpiryLog, getRetryAfterMs, normalizeProviderErrorMessage } from '../../utils/common.js';
 import { getProviderModels } from '../provider-models.js';
+import { getModelDefaultSpec } from '../model-specs.js';
 import { handleGeminiCliOAuth } from '../../auth/oauth-handlers.js';
 import { getProxyConfigForProvider, getGoogleAuthProxyConfig, isTLSSidecarEnabledForProvider } from '../../utils/proxy-utils.js';
 import { getProviderPoolManager } from '../../services/service-manager.js';
@@ -547,10 +548,12 @@ export class GeminiApiService {
         if (!this.isInitialized) await this.initialize();
         const formattedModels = this.availableModels.map(modelId => {
             const displayName = modelId.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+            const spec = getModelDefaultSpec(modelId, MODEL_PROVIDER.GEMINI_CLI);
             return {
                 name: `models/${modelId}`, version: "1.0.0", displayName: displayName,
                 description: `A generative model for text and chat generation. ID: ${modelId}`,
-                inputTokenLimit: 1024000, outputTokenLimit: 65535,
+                inputTokenLimit: spec.contextLength || 1048576,
+                outputTokenLimit: spec.maxOutputTokens || 65536,
                 supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
             };
         });

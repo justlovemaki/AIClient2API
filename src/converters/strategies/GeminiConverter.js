@@ -9,12 +9,9 @@ import { BaseConverter } from '../BaseConverter.js';
 import {
     checkAndAssignOrDefault,
     hasUsableThinkingSignature,
-    OPENAI_DEFAULT_MAX_TOKENS,
-    OPENAI_DEFAULT_TEMPERATURE,
-    OPENAI_DEFAULT_TOP_P,
-    CLAUDE_DEFAULT_MAX_TOKENS,
-    CLAUDE_DEFAULT_TEMPERATURE,
-    CLAUDE_DEFAULT_TOP_P
+    getModelDefaultSpec,
+    getOpenAIDefaultMaxTokens,
+    getClaudeDefaultMaxTokens
 } from '../utils.js';
 import { MODEL_PROTOCOL_PREFIX } from '../../utils/common.js';
 import {
@@ -279,10 +276,14 @@ export class GeminiConverter extends BaseConverter {
         const openaiRequest = {
             messages: [],
             model: geminiRequest.model,
-            max_tokens: checkAndAssignOrDefault(geminiRequest.max_tokens, OPENAI_DEFAULT_MAX_TOKENS),
-            temperature: checkAndAssignOrDefault(geminiRequest.temperature, OPENAI_DEFAULT_TEMPERATURE),
-            top_p: checkAndAssignOrDefault(geminiRequest.top_p, OPENAI_DEFAULT_TOP_P),
+            max_tokens: checkAndAssignOrDefault(geminiRequest.max_tokens, getOpenAIDefaultMaxTokens(geminiRequest.model)),
         };
+        if (geminiRequest.temperature !== undefined) {
+            openaiRequest.temperature = geminiRequest.temperature;
+        }
+        if (geminiRequest.top_p !== undefined) {
+            openaiRequest.top_p = geminiRequest.top_p;
+        }
 
         // 处理系统指令
         if (geminiRequest.systemInstruction && Array.isArray(geminiRequest.systemInstruction.parts)) {
@@ -662,13 +663,21 @@ export class GeminiConverter extends BaseConverter {
      * Gemini请求 -> Claude请求
      */
     toClaudeRequest(geminiRequest) {
+        const modelId = geminiRequest.model || 'claude-3-opus';
+        const claudeSpec = getModelDefaultSpec(modelId, 'claude-custom');
         const claudeRequest = {
-            model: geminiRequest.model || 'claude-3-opus',
+            model: modelId,
             messages: [],
-            max_tokens: checkAndAssignOrDefault(geminiRequest.generationConfig?.maxOutputTokens, CLAUDE_DEFAULT_MAX_TOKENS),
-            temperature: checkAndAssignOrDefault(geminiRequest.generationConfig?.temperature, CLAUDE_DEFAULT_TEMPERATURE),
-            top_p: checkAndAssignOrDefault(geminiRequest.generationConfig?.topP, CLAUDE_DEFAULT_TOP_P),
+            max_tokens: checkAndAssignOrDefault(geminiRequest.generationConfig?.maxOutputTokens, getClaudeDefaultMaxTokens(modelId)),
         };
+        if (claudeSpec.supportsTemperature !== false && geminiRequest.generationConfig?.temperature !== undefined) {
+            claudeRequest.temperature = geminiRequest.generationConfig.temperature;
+        }
+        if (claudeSpec.supportsTopP !== false && geminiRequest.generationConfig?.topP !== undefined) {
+            if (!(claudeSpec.mutuallyExclusiveSampling && claudeRequest.temperature !== undefined)) {
+                claudeRequest.top_p = geminiRequest.generationConfig.topP;
+            }
+        }
 
         // 处理系统指令
         if (geminiRequest.systemInstruction && geminiRequest.systemInstruction.parts) {

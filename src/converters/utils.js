@@ -5,49 +5,65 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import logger from '../utils/logger.js';
+import {
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_TEMPERATURE,
+    DEFAULT_TOP_P,
+    OPENAI_DEFAULT_MAX_TOKENS,
+    OPENAI_DEFAULT_TEMPERATURE,
+    OPENAI_DEFAULT_TOP_P,
+    OPENAI_DEFAULT_INPUT_TOKEN_LIMIT,
+    OPENAI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    CLAUDE_DEFAULT_MAX_TOKENS,
+    CLAUDE_DEFAULT_TEMPERATURE,
+    CLAUDE_DEFAULT_TOP_P,
+    CLAUDE_DEFAULT_INPUT_TOKEN_LIMIT,
+    CLAUDE_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    GEMINI_DEFAULT_MAX_TOKENS,
+    GEMINI_DEFAULT_TEMPERATURE,
+    GEMINI_DEFAULT_TOP_P,
+    GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
+    GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    OPENAI_RESPONSES_DEFAULT_MAX_TOKENS,
+    OPENAI_RESPONSES_DEFAULT_TEMPERATURE,
+    OPENAI_RESPONSES_DEFAULT_TOP_P,
+    OPENAI_RESPONSES_DEFAULT_INPUT_TOKEN_LIMIT,
+    OPENAI_RESPONSES_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    getModelDefaultSpec,
+    getClaudeDefaultMaxTokens,
+    getOpenAIDefaultMaxTokens,
+    getGeminiDefaultMaxTokens
+} from '../providers/model-specs.js';
 
-// =============================================================================
-// 常量定义
-// =============================================================================
-
-// 通用默认值
-export const DEFAULT_MAX_TOKENS = 8192;
-export const DEFAULT_TEMPERATURE = 1;
-export const DEFAULT_TOP_P = 0.95;
-
-// =============================================================================
-// OpenAI 相关常量
-// =============================================================================
-export const OPENAI_DEFAULT_MAX_TOKENS = 128000;
-export const OPENAI_DEFAULT_TEMPERATURE = 1;
-export const OPENAI_DEFAULT_TOP_P = 0.95;
-export const OPENAI_DEFAULT_INPUT_TOKEN_LIMIT = 32768;
-export const OPENAI_DEFAULT_OUTPUT_TOKEN_LIMIT = 128000;
-
-// =============================================================================
-// Claude 相关常量
-// =============================================================================
-export const CLAUDE_DEFAULT_MAX_TOKENS = 200000;
-export const CLAUDE_DEFAULT_TEMPERATURE = 1;
-export const CLAUDE_DEFAULT_TOP_P = 0.95;
-
-// =============================================================================
-// Gemini 相关常量
-// =============================================================================
-export const GEMINI_DEFAULT_MAX_TOKENS = 65534;
-export const GEMINI_DEFAULT_TEMPERATURE = 1;
-export const GEMINI_DEFAULT_TOP_P = 0.95;
-export const GEMINI_DEFAULT_INPUT_TOKEN_LIMIT = 32768;
-export const GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT = 65534;
-
-// =============================================================================
-// OpenAI Responses 相关常量
-// =============================================================================
-export const OPENAI_RESPONSES_DEFAULT_MAX_TOKENS = 128000;
-export const OPENAI_RESPONSES_DEFAULT_TEMPERATURE = 1;
-export const OPENAI_RESPONSES_DEFAULT_TOP_P = 0.95;
-export const OPENAI_RESPONSES_DEFAULT_INPUT_TOKEN_LIMIT = 32768;
-export const OPENAI_RESPONSES_DEFAULT_OUTPUT_TOKEN_LIMIT = 128000;
+export {
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_TEMPERATURE,
+    DEFAULT_TOP_P,
+    OPENAI_DEFAULT_MAX_TOKENS,
+    OPENAI_DEFAULT_TEMPERATURE,
+    OPENAI_DEFAULT_TOP_P,
+    OPENAI_DEFAULT_INPUT_TOKEN_LIMIT,
+    OPENAI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    CLAUDE_DEFAULT_MAX_TOKENS,
+    CLAUDE_DEFAULT_TEMPERATURE,
+    CLAUDE_DEFAULT_TOP_P,
+    CLAUDE_DEFAULT_INPUT_TOKEN_LIMIT,
+    CLAUDE_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    GEMINI_DEFAULT_MAX_TOKENS,
+    GEMINI_DEFAULT_TEMPERATURE,
+    GEMINI_DEFAULT_TOP_P,
+    GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
+    GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    OPENAI_RESPONSES_DEFAULT_MAX_TOKENS,
+    OPENAI_RESPONSES_DEFAULT_TEMPERATURE,
+    OPENAI_RESPONSES_DEFAULT_TOP_P,
+    OPENAI_RESPONSES_DEFAULT_INPUT_TOKEN_LIMIT,
+    OPENAI_RESPONSES_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    getModelDefaultSpec,
+    getClaudeDefaultMaxTokens,
+    getOpenAIDefaultMaxTokens,
+    getGeminiDefaultMaxTokens
+};
 
 // =============================================================================
 // 通用辅助函数

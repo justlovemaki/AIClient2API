@@ -11,9 +11,10 @@ import {
     extractAndProcessSystemMessages as extractSystemMessages,
     extractTextFromMessageContent as extractText,
     cleanJsonSchemaForOpenAI,
-    CLAUDE_DEFAULT_MAX_TOKENS,
     GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
     GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+    getModelDefaultSpec,
+    getClaudeDefaultMaxTokens,
     safeParseJSON
 } from '../utils.js';
 import {
@@ -609,12 +610,22 @@ export class OpenAIResponsesConverter extends BaseConverter {
      * 将 OpenAI Responses 请求转换为 Claude 请求
      */
     toClaudeRequest(responsesRequest) {
+        const claudeSpec = getModelDefaultSpec(responsesRequest.model, 'claude-custom');
         const claudeRequest = {
             model: responsesRequest.model,
             messages: [],
-            max_tokens: responsesRequest.max_output_tokens || responsesRequest.max_tokens || CLAUDE_DEFAULT_MAX_TOKENS,
+            max_tokens: responsesRequest.max_output_tokens || responsesRequest.max_tokens || getClaudeDefaultMaxTokens(responsesRequest.model),
             stream: responsesRequest.stream || false
         };
+
+        if (claudeSpec.supportsTemperature !== false && responsesRequest.temperature !== undefined) {
+            claudeRequest.temperature = responsesRequest.temperature;
+        }
+        if (claudeSpec.supportsTopP !== false && responsesRequest.top_p !== undefined) {
+            if (!(claudeSpec.mutuallyExclusiveSampling && claudeRequest.temperature !== undefined)) {
+                claudeRequest.top_p = responsesRequest.top_p;
+            }
+        }
 
         const systemParts = [];
         const normalizedInstructions = this._normalizeInstructions(responsesRequest.instructions);
@@ -1327,15 +1338,19 @@ export class OpenAIResponsesConverter extends BaseConverter {
     toGeminiModelList(responsesModels) {
         const models = responsesModels.data || responsesModels.models || [];
         return {
-            models: models.map(m => ({
-                name: `models/${m.id || m.name}`,
-                version: m.version || "1.0.0",
-                displayName: m.displayName || m.id || m.name,
-                description: m.description || `A generative model for text and chat generation. ID: ${m.id || m.name}`,
-                inputTokenLimit: m.inputTokenLimit || GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
-                outputTokenLimit: m.outputTokenLimit || GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
-                supportedGenerationMethods: m.supportedGenerationMethods || ["generateContent", "streamGenerateContent"]
-            }))
+            models: models.map(m => {
+                const modelId = m.id || m.name;
+                const spec = getModelDefaultSpec(modelId, 'openaiResponses-custom');
+                return {
+                    name: `models/${modelId}`,
+                    version: m.version || "1.0.0",
+                    displayName: m.displayName || modelId,
+                    description: m.description || `A generative model for text and chat generation. ID: ${modelId}`,
+                    inputTokenLimit: m.inputTokenLimit || spec.contextLength || GEMINI_DEFAULT_INPUT_TOKEN_LIMIT,
+                    outputTokenLimit: m.outputTokenLimit || spec.maxOutputTokens || GEMINI_DEFAULT_OUTPUT_TOKEN_LIMIT,
+                    supportedGenerationMethods: m.supportedGenerationMethods || ["generateContent", "streamGenerateContent"]
+                };
+            })
         };
     }
 
