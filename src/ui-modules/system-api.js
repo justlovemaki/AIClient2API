@@ -64,6 +64,10 @@ export async function handleDownloadTodayLog(req, res) {
         });
 
         const readStream = createReadStream(logger.currentLogFile);
+        readStream.on('error', (err) => {
+            logger.error('[UI API] Failed to read log file:', err);
+            res.destroy(err);
+        });
         readStream.pipe(res);
         return true;
     } catch (error) {

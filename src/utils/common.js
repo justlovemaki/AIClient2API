@@ -856,7 +856,7 @@ export function isAuthorized(req, requestUrl, REQUIRED_API_KEY) {
         return true;
     }
 
-    logger.info(`[Auth] Unauthorized request denied. Bearer: "${authHeader ? 'present' : 'N/A'}", Query Key: "${queryKey}", x-goog-api-key: "${googApiKey}", x-api-key: "${claudeApiKey}"`);
+    logger.info(`[Auth] Unauthorized request denied. Bearer: "${authHeader ? 'present' : 'N/A'}", Query Key: "${queryKey ? 'present' : 'N/A'}", x-goog-api-key: "${googApiKey ? 'present' : 'N/A'}", x-api-key: "${claudeApiKey ? 'present' : 'N/A'}"`);
     return false;
 }
 
