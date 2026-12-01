@@ -34,8 +34,7 @@ const ANTIGRAVITY_BASE_URL_DAILY = 'https://daily-cloudcode-pa.googleapis.com';
 const ANTIGRAVITY_BASE_URL_PROD = 'https://cloudcode-pa.googleapis.com';
 
 const ANTIGRAVITY_API_VERSION = 'v1internal';
-// The CLI identity can omit Gemini buckets; use the Hub compatibility identity only for quota summaries.
-const ANTIGRAVITY_QUOTA_USER_AGENT = 'antigravity/hub/2.25.0 windows/amd64';
+const ANTIGRAVITY_QUOTA_TTL_MS = 45_000;
 // Local free-tier compatibility policy and upstream references:
 // docs/ANTIGRAVITY_FREE_TIER_MODELS.md (not an exhaustive upstream entitlement list).
 const ANTIGRAVITY_FREE_TIER_MODELS = new Set([
@@ -2198,10 +2197,34 @@ export class AntigravityApiService {
         }
     }
 
-    /** 获取原始配额数据：优先读取分组窗口，模型配额可用于补充缺失窗口。 */
     async getUsageLimits() {
+        assertAntigravityPoolActive();
         if (!this.isInitialized) await this.initialize();
 
+        const project = this.projectId;
+        const credentials = this.authClient?.credentials;
+        const identity = credentials?.refresh_token || credentials?.access_token;
+        const current = this._usageQuotaCache;
+        if (current && current.project === project && current.identity === identity && current.account === this.accountEmail &&
+            (current.expiresAt === null || current.expiresAt > Date.now())) {
+            return current.promise;
+        }
+
+        const entry = { project, identity, account: this.accountEmail, expiresAt: null };
+        this._usageQuotaCache = entry;
+        entry.promise = this._fetchUsageLimits(project).then(data => {
+            entry.expiresAt = Date.now() + ANTIGRAVITY_QUOTA_TTL_MS;
+            return data;
+        }, error => {
+            if (this._usageQuotaCache === entry) this._usageQuotaCache = null;
+            throw error;
+        });
+        return entry.promise;
+    }
+
+    /** 优先读取分组窗口，模型配额可用于补充缺失窗口。 */
+    async _fetchUsageLimits(project) {
+        if (typeof project !== 'string' || !project.trim()) throw new Error('Antigravity quota lookup requires a project ID');
         let groupedData;
         const withAccount = data => ({ ...data, tierId: this.tierId, account: this.accountEmail });
         for (const method of ['retrieveUserQuotaSummary', 'fetchAvailableModels']) {
@@ -2213,11 +2236,11 @@ export class AntigravityApiService {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'User-Agent': grouped ? ANTIGRAVITY_QUOTA_USER_AGENT : this.getCliUserAgent()
+                            'User-Agent': this.getCliUserAgent()
                         },
                         responseType: 'json',
                         ...(grouped ? { timeout: 5000 } : {}),
-                        body: JSON.stringify({ project: this.projectId })
+                        body: JSON.stringify({ project })
                     };
 
                     this._applySidecar(requestOptions);

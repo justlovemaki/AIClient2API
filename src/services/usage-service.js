@@ -483,14 +483,16 @@ export function formatAntigravityUsage(usageData) {
     const windows = parseAntigravityQuotaWindows(usageData);
     const modelUsage = hasSharedGeminiQuota(windows) ? null : formatAntigravityModelUsage(usageData, windows);
     if (windows.length > 0) {
-        const items = windows.map(({ id, label, window, remainingFraction, resetTime }) => {
+        const items = windows.map(({ id, label, window, remainingFraction, remainingAmount, resetTime }) => {
+            const base = { id, label, window, resetAt: formatTimestamp(resetTime) };
+            if (remainingAmount !== undefined) return { ...base, remainingAmount, unit: 'remaining-amount' };
             const percent = (1 - remainingFraction) * 100;
-            return { id, label, window, used: percent, limit: 100, percent, unit: 'percent',
-                status: getStatus(percent), resetAt: formatTimestamp(resetTime) };
+            return { ...base, used: percent, limit: 100, percent, unit: 'percent', status: getStatus(percent) };
         });
-        // 不累计或平均不同分组、不同周期；概览代表最接近耗尽的一项。
+        // 无总量的绝对余额不参与百分比概览。
         items.push(...(modelUsage?.items ?? []));
-        const usedPercent = items.reduce((max, item) => Math.max(max, item.percent), 0);
+        const usedPercent = items.reduce((max, item) => typeof item.percent === 'number'
+            ? Math.max(max ?? 0, item.percent) : max, null);
         const plan = parseTierId(usageData.tierId);
         return {
             summary: { usedPercent, status: getStatus(usedPercent), plan, planClass: getPlanClass(plan),

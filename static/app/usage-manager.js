@@ -428,7 +428,7 @@ function createInstanceUsageCard(instance, providerType) {
             </div>
             ${instance.success && quotaStateLabel ? `
             <div class="collapsed-summary-row collapsed-summary-usage-row"><span>${quotaStateLabel}</span></div>
-            ` : instance.success ? `
+            ` : instance.success && summary.unit === 'percent' && summary.usedPercent === null ? '' : instance.success ? `
             <div class="collapsed-summary-row collapsed-summary-usage-row">
                 <div class="collapsed-progress-bar ${summary.status}"><div class="progress-fill" style="width: ${summary.usedPercent}%"></div></div>
                 <span class="collapsed-percent">
@@ -528,7 +528,9 @@ function renderUsageDetails(usage) {
         const breakdown = document.createElement('div');
         breakdown.className = 'usage-section usage-breakdown-compact';
         items.forEach(item => {
-            const val = item.unit === 'percent' ? `${item.percent.toFixed(1)}%` : `${formatNumber(item.used)} / ${formatNumber(item.limit)}`;
+            const amountOnly = item.unit === 'remaining-amount';
+            const val = amountOnly ? t('usage.antigravity.remainingAmount', { amount: item.remainingAmount })
+                : item.unit === 'percent' ? `${item.percent.toFixed(1)}%` : `${formatNumber(item.used)} / ${formatNumber(item.limit)}`;
             let label = summary?.quotaType ? t('usage.copilot.requestsUsed') : item.label;
             if (item.window === 'weekly' || item.window === '5h') {
                 label = `${label} · ${t(`usage.antigravity.window.${item.window}`)}`;
@@ -539,7 +541,7 @@ function renderUsageDetails(usage) {
             itemEl.className = 'breakdown-item-compact';
             itemEl.innerHTML = `
                 <div class="breakdown-header-compact"><span class="breakdown-name"></span><span class="breakdown-usage">${val}</span></div>
-                <div class="progress-bar-small ${item.status}"><div class="progress-fill" style="width: ${item.percent}%"></div></div>
+                ${amountOnly ? '' : `<div class="progress-bar-small ${item.status}"><div class="progress-fill" style="width: ${item.percent}%"></div></div>`}
                 ${item.resetAt ? `<div class="extra-usage-info reset-time"><i class="fas fa-history"></i> ${formatDate(item.resetAt)}</div>` : ''}
             `;
             itemEl.querySelector('.breakdown-name').textContent = label;

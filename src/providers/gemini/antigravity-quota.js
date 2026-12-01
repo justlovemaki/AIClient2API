@@ -7,25 +7,49 @@ export function hasSharedGeminiQuota(windows) {
 
 export function parseAntigravityQuotaWindows(data) {
     const windows = new Map();
-    if (!Array.isArray(data?.groups)) return [];
+    const seen = new Set();
 
-    for (const group of data.groups) {
-        if (group?.disabled || !Array.isArray(group?.buckets)) continue;
-        const label = [group.displayName, group.groupId].find(value => typeof value === 'string' && value.trim());
-        if (!label) continue;
+    function addBucket(bucket, group) {
+        if (!bucket || bucket.disabled || !QUOTA_WINDOWS.includes(bucket.window)) return;
+        const { window } = bucket;
+        const resetTime = bucket.resetTime ?? bucket.reset_time;
+        const rawId = bucket.bucketId ?? bucket.bucket_id;
+        const bucketId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : null;
+        const label = [group?.displayName, group?.display_name, bucket.displayName, bucket.display_name,
+            group?.groupId, group?.group_id, bucketId].find(value => typeof value === 'string' && value.trim())?.trim();
+        if (!label) return;
 
-        for (const bucket of group.buckets) {
-            if (!bucket || bucket.disabled || !QUOTA_WINDOWS.includes(bucket.window)) continue;
-            const { resetTime, window } = bucket;
-            const remainingFraction = bucket.remainingFraction ?? bucket.remaining?.remainingFraction;
-            if (!Number.isFinite(remainingFraction) || remainingFraction < 0 || remainingFraction > 1) continue;
+        const fraction = bucket.remainingFraction ?? bucket.remaining_fraction ?? bucket.remaining?.remainingFraction;
+        let balance;
+        if (fraction != null) {
+            if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) return;
+            balance = { remainingFraction: fraction };
+        } else {
+            const amount = bucket.remainingAmount ?? bucket.remaining_amount ?? bucket.remaining?.remainingAmount;
+            if (!(typeof amount === 'string' && /^\d+$/.test(amount)) &&
+                !(Number.isSafeInteger(amount) && amount >= 0)) return;
+            balance = { remainingAmount: String(amount) };
+        }
 
-            const bucketId = typeof bucket.bucketId === 'string' && bucket.bucketId.trim() ? bucket.bucketId : null;
-            const id = JSON.stringify([window, bucketId, bucketId ? null : group.groupId || label]);
-            if (!windows.has(id) || remainingFraction < windows.get(id).remainingFraction) {
-                windows.set(id, { id, bucketId, label: label.trim(), window, remainingFraction,
-                    resetTime: typeof resetTime === 'string' ? resetTime : null });
+        const id = JSON.stringify([window, bucketId, bucketId ? null : label]);
+        const existing = windows.get(id);
+        if (!existing || (balance.remainingFraction ?? Infinity) < (existing.remainingFraction ?? Infinity)) {
+            windows.set(id, { id, bucketId, label, window, ...balance,
+                resetTime: typeof resetTime === 'string' ? resetTime : null });
+        }
+    }
+
+    for (let summary = data; summary && typeof summary === 'object' && !seen.has(summary);
+        summary = summary.quotaSummary ?? summary.quota_summary) {
+        seen.add(summary);
+        if (Array.isArray(summary.groups)) {
+            for (const group of summary.groups) {
+                if (group?.disabled || !Array.isArray(group?.buckets)) continue;
+                for (const bucket of group.buckets) addBucket(bucket, group);
             }
+        }
+        if (Array.isArray(summary.buckets)) {
+            for (const bucket of summary.buckets) addBucket(bucket);
         }
     }
 
