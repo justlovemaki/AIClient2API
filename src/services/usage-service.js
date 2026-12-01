@@ -8,6 +8,7 @@ import { serviceInstances } from '../providers/adapter.js';
 import { MODEL_PROVIDER } from '../utils/common.js';
 import { getProviderModels } from '../providers/provider-models.js';
 import { expandAntigravityClientModels, resolveAntigravityUpstreamModel } from '../providers/gemini/antigravity-core.js';
+import { hasSharedGeminiQuota, parseAntigravityQuotaWindows } from '../providers/gemini/antigravity-quota.js';
 
 /**
  * 用量查询服务类
@@ -479,17 +480,46 @@ export function formatGeminiUsage(usageData) {
 export function formatAntigravityUsage(usageData) {
     if (!usageData) return null;
 
-    // 检查是否为原始 API 响应 (包含 models 对象且内部有 quotaInfo)
+    const windows = parseAntigravityQuotaWindows(usageData);
+    const modelUsage = hasSharedGeminiQuota(windows) ? null : formatAntigravityModelUsage(usageData, windows);
+    if (windows.length > 0) {
+        const items = windows.map(({ id, label, window, remainingFraction, resetTime }) => {
+            const percent = (1 - remainingFraction) * 100;
+            return { id, label, window, used: percent, limit: 100, percent, unit: 'percent',
+                status: getStatus(percent), resetAt: formatTimestamp(resetTime) };
+        });
+        // 不累计或平均不同分组、不同周期；概览代表最接近耗尽的一项。
+        items.push(...(modelUsage?.items ?? []));
+        const usedPercent = items.reduce((max, item) => Math.max(max, item.percent), 0);
+        const plan = parseTierId(usageData.tierId);
+        return {
+            summary: { usedPercent, status: getStatus(usedPercent), plan, planClass: getPlanClass(plan),
+                unit: 'percent', aggregation: 'max' },
+            user: { email: usageData.account || null },
+            items,
+            raw: usageData
+        };
+    }
+    return modelUsage;
+}
+
+function formatAntigravityModelUsage(usageData, windows) {
+    // 旧模型响应没有显式周期，不从重置时间推断。
     if (usageData.models && typeof usageData.models === 'object' && !usageData.summary) {
         const items = [];
         const quotaModels = new Map();
         let totalPercent = 0;
         let maxResetAt = null;
+        const hasArgonQuota = windows.some(bucket => bucket.bucketId === 'gemini-argon-wtu-weekly');
 
         for (const [modelId, modelData] of Object.entries(usageData.models)) {
             if (!modelData?.quotaInfo) continue;
 
             const upstreamModel = resolveAntigravityUpstreamModel(modelId);
+            if (windows.length > 0 && !upstreamModel.startsWith('gemini-')) continue;
+            if (hasArgonQuota && upstreamModel.startsWith('gemini-4-argon-')) continue;
+            const remaining = modelData.quotaInfo.remainingFraction ?? modelData.quotaInfo.remaining;
+            if (!Number.isFinite(remaining) || remaining < 0 || remaining > 1) continue;
             const clientModels = expandAntigravityClientModels(upstreamModel, { includeUnlisted: true });
             if (clientModels.length === 0) continue;
 
@@ -500,7 +530,7 @@ export function formatAntigravityUsage(usageData) {
         }
 
         for (const { clientModels, quotaInfo: qInfo } of quotaModels.values()) {
-            const remaining = typeof qInfo.remainingFraction === 'number' ? qInfo.remainingFraction : (qInfo.remaining || 0);
+            const remaining = qInfo.remainingFraction ?? qInfo.remaining;
             const percent = (1 - remaining) * 100;
 
             totalPercent += percent;
@@ -512,6 +542,7 @@ export function formatAntigravityUsage(usageData) {
                 items.push({
                     id: modelId,
                     label: modelId,
+                    quotaSource: 'model',
                     used: percent,
                     limit: 100,
                     percent,
@@ -536,9 +567,11 @@ export function formatAntigravityUsage(usageData) {
                 resetAt: formatTimestamp(maxResetAt),
                 plan,
                 planClass: getPlanClass(plan),
-                unit: 'percent'
+                unit: 'percent',
+                aggregation: 'model-average',
+                ...(items.length === 0 && { quotaState: 'unavailable' })
             },
-            user: { 
+            user: {
                 email: usageData.account || null
             },
             items,

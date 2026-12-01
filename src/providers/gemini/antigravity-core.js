@@ -21,6 +21,7 @@ import { cleanJsonSchemaProperties } from '../../converters/utils.js';
 import { getProviderPoolManager } from '../../services/service-manager.js';
 import { MODEL_PROVIDER } from '../../utils/common.js';
 import { normalizeAntigravityToolConfig } from './antigravity-tool-config.js';
+import { hasSharedGeminiQuota, parseAntigravityQuotaWindows } from './antigravity-quota.js';
 import { getQuotaRecoveryTime, isQuotaExhaustedError, isTosViolationError } from './quota-recovery.js';
 import { assertAntigravityPoolActive, pauseAntigravityPool } from './antigravity-pool-guard.js';
 
@@ -33,6 +34,8 @@ const ANTIGRAVITY_BASE_URL_DAILY = 'https://daily-cloudcode-pa.googleapis.com';
 const ANTIGRAVITY_BASE_URL_PROD = 'https://cloudcode-pa.googleapis.com';
 
 const ANTIGRAVITY_API_VERSION = 'v1internal';
+// The CLI identity can omit Gemini buckets; use the Hub compatibility identity only for quota summaries.
+const ANTIGRAVITY_QUOTA_USER_AGENT = 'antigravity/hub/2.25.0 windows/amd64';
 // Local free-tier compatibility policy and upstream references:
 // docs/ANTIGRAVITY_FREE_TIER_MODELS.md (not an exhaustive upstream entitlement list).
 const ANTIGRAVITY_FREE_TIER_MODELS = new Set([
@@ -43,7 +46,7 @@ const ANTIGRAVITY_FREE_TIER_MODELS = new Set([
 const OAUTH_CLIENT_ID = '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com';
 const OAUTH_CLIENT_SECRET = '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';
 // CLI sample recorded in decode/antigravity/接口手册.md §2.2c.
-const ANTIGRAVITY_CLI_VERSION = '1.5.18';
+const ANTIGRAVITY_CLI_VERSION = '1.5.16';
 const ANTIGRAVITY_CLI_METADATA = Object.freeze({
     ide_type: 'ANTIGRAVITY',
     ide_version: ANTIGRAVITY_CLI_VERSION,
@@ -2195,42 +2198,49 @@ export class AntigravityApiService {
         }
     }
 
-    /**
-     * 获取模型配额信息 (返回原始 API 数据)
-     * @returns {Promise<Object>} 原始配额信息
-     */
+    /** 获取原始配额数据：优先读取分组窗口，模型配额可用于补充缺失窗口。 */
     async getUsageLimits() {
         if (!this.isInitialized) await this.initialize();
-        
-        for (const baseURL of this.baseURLs) {
-            try {
-                const modelsURL = `${baseURL}/${ANTIGRAVITY_API_VERSION}:fetchAvailableModels`;
-                const requestOptions = {
-                    url: modelsURL,
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'User-Agent': this.getCliUserAgent()
-                    },
-                    responseType: 'json',
-                    body: JSON.stringify({ project: this.projectId })
-                };
 
-                this._applySidecar(requestOptions);
-                const res = await this._requestUpstream(requestOptions);
-                if (res.data) {
-                    return {
-                        ...res.data,
-                        tierId: this.tierId,
-                        account: this.accountEmail
+        let groupedData;
+        const withAccount = data => ({ ...data, tierId: this.tierId, account: this.accountEmail });
+        for (const method of ['retrieveUserQuotaSummary', 'fetchAvailableModels']) {
+            const grouped = method === 'retrieveUserQuotaSummary';
+            for (const baseURL of this.baseURLs) {
+                try {
+                    const requestOptions = {
+                        url: `${baseURL}/${ANTIGRAVITY_API_VERSION}:${method}`,
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'User-Agent': grouped ? ANTIGRAVITY_QUOTA_USER_AGENT : this.getCliUserAgent()
+                        },
+                        responseType: 'json',
+                        ...(grouped ? { timeout: 5000 } : {}),
+                        body: JSON.stringify({ project: this.projectId })
                     };
+
+                    this._applySidecar(requestOptions);
+                    const { data } = await this._requestUpstream(requestOptions);
+                    if (grouped) {
+                        const windows = parseAntigravityQuotaWindows(data);
+                        if (windows.length === 0) continue;
+                        if (hasSharedGeminiQuota(windows)) return withAccount(data);
+                        // Keep the preferred host's balances; a partial summary may omit Gemini entirely.
+                        groupedData = data;
+                        break;
+                    }
+                    if (data?.models && typeof data.models === 'object' && !Array.isArray(data.models)) {
+                        return withAccount(groupedData ? { ...groupedData, models: data.models } : data);
+                    }
+                } catch (error) {
+                    this._applyRequestStopPolicy(error);
+                    if (error.stopCredentialRetry) throw error;
+                    logger[grouped ? 'debug' : 'error'](`[Antigravity] ${method} failed at ${baseURL}:`, error.message);
                 }
-            } catch (error) {
-                this._applyRequestStopPolicy(error);
-                if (error.stopCredentialRetry) throw error;
-                logger.error(`[Antigravity] Failed to fetch usage limits from ${baseURL}:`, error.message);
             }
         }
+        if (groupedData) return withAccount(groupedData);
         throw new Error('Failed to fetch usage limits from all endpoints');
     }
 
