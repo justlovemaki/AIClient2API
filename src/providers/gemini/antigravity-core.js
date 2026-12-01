@@ -6,8 +6,6 @@ import * as http from 'http';
 import * as https from 'https';
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import * as readline from 'readline';
 import { v4 as uuidv4 } from 'uuid';
 import open from 'open';
@@ -23,11 +21,9 @@ import { MODEL_PROVIDER } from '../../utils/common.js';
 import { normalizeAntigravityToolConfig } from './antigravity-tool-config.js';
 import { hasSharedGeminiQuota, parseAntigravityQuotaWindows } from './antigravity-quota.js';
 import { getQuotaRecoveryTime, isQuotaExhaustedError, isTosViolationError } from './quota-recovery.js';
-import { assertAntigravityPoolActive, pauseAntigravityPool } from './antigravity-pool-guard.js';
+import { assertAntigravityCredentialActive, getAntigravityCredentialPath, pauseAntigravityCredential } from './antigravity-credential-guard.js';
 
 // --- Constants ---
-const CREDENTIALS_DIR = '.antigravity';
-const CREDENTIALS_FILE = 'oauth_creds.json';
 
 // Base URLs
 const ANTIGRAVITY_BASE_URL_DAILY = 'https://daily-cloudcode-pa.googleapis.com';
@@ -1101,7 +1097,7 @@ export class AntigravityApiService {
 
         this.config = config;
         this.host = config.HOST;
-        this.oauthCredsFilePath = config.ANTIGRAVITY_OAUTH_CREDS_FILE_PATH;
+        this.oauthCredsFilePath = getAntigravityCredentialPath(config.ANTIGRAVITY_OAUTH_CREDS_FILE_PATH);
         this.projectId = config.PROJECT_ID;
         this.uuid = config.uuid; // 保存 uuid 用于缓存管理
 
@@ -1149,7 +1145,7 @@ export class AntigravityApiService {
     }
 
     async _requestUpstream(options) {
-        assertAntigravityPoolActive();
+        assertAntigravityCredentialActive(this.oauthCredsFilePath);
         // Resolve 403 here so the OAuth library cannot automatically refresh and replay it.
         options.validateStatus ??= status => status === 403 || (status >= 200 && status < 300);
         options.retry = false; // Retries are owned by the executor, not the transport.
@@ -1167,8 +1163,8 @@ export class AntigravityApiService {
             error.status = status;
             error.stopCredentialRetry = true;
             error.skipErrorCount = true;
-            if (status === 403 && isTosViolationError(error) && pauseAntigravityPool()) {
-                logger.error('[Antigravity] Pool paused after upstream TOS_VIOLATION. Review before restarting the worker.');
+            if (status === 403 && isTosViolationError(error) && pauseAntigravityCredential(this.oauthCredsFilePath)) {
+                logger.error(`[Antigravity] Credential for node ${this.uuid || '(unpooled)'} paused after upstream TOS_VIOLATION. Review before restarting the worker.`);
             }
         }
     }
@@ -1205,7 +1201,7 @@ export class AntigravityApiService {
     }
 
     async initialize() {
-        assertAntigravityPoolActive();
+        assertAntigravityCredentialActive(this.oauthCredsFilePath);
         if (this.isInitialized) return;
         logger.info('[Antigravity] Initializing Antigravity API Service...');
         // 注意：V2 读写分离架构下，初始化不再执行同步认证/刷新逻辑
@@ -1222,7 +1218,7 @@ export class AntigravityApiService {
      * 加载凭证信息（不执行刷新）
      */
     async loadCredentials() {
-        const credPath = this.oauthCredsFilePath || path.join(os.homedir(), CREDENTIALS_DIR, CREDENTIALS_FILE);
+        const credPath = this.oauthCredsFilePath;
         try {
             const data = await fs.readFile(credPath, "utf8");
             const credentials = JSON.parse(data);
@@ -1239,13 +1235,13 @@ export class AntigravityApiService {
     }
 
     async initializeAuth(forceRefresh = false) {
-        assertAntigravityPoolActive();
-        const credPath = this.oauthCredsFilePath || path.join(os.homedir(), CREDENTIALS_DIR, CREDENTIALS_FILE);
+        assertAntigravityCredentialActive(this.oauthCredsFilePath);
+        const credPath = this.oauthCredsFilePath;
         
         // 首先执行基础凭证加载
         await this.loadCredentials();
 
-        assertAntigravityPoolActive();
+        assertAntigravityCredentialActive(this.oauthCredsFilePath);
         // 检查是否需要刷新 Token（在加载凭证后重新评估）
         const needsRefresh = forceRefresh || this.isTokenExpiringSoon();
 
@@ -1388,7 +1384,7 @@ export class AntigravityApiService {
             const loadResponse = await this.callApi('loadCodeAssist', loadRequest);
             
             // 提取账号邮箱
-            assertAntigravityPoolActive();
+            assertAntigravityCredentialActive(this.oauthCredsFilePath);
             try {
                 if (loadResponse.manageSubscriptionUri) {
                     this.accountEmail = new URL(loadResponse.manageSubscriptionUri).searchParams.get('Email') || this.accountEmail;
@@ -2198,7 +2194,7 @@ export class AntigravityApiService {
     }
 
     async getUsageLimits() {
-        assertAntigravityPoolActive();
+        assertAntigravityCredentialActive(this.oauthCredsFilePath);
         if (!this.isInitialized) await this.initialize();
 
         const project = this.projectId;
