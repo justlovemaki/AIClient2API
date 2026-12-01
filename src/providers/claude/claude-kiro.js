@@ -206,21 +206,74 @@ async function acquireKiroRequestSlot(config) {
     };
 }
 
-function normalizeKiroToolInput(input) {
-    if (input === undefined || input === null) {
-        return '';
+const KIRO_STOP_REASONS = new Map([
+    ['END_TURN', 'end_turn'], ['STOP', 'end_turn'],
+    ['MAX_TOKENS', 'max_tokens'], ['LENGTH', 'max_tokens'],
+    ['TOOL_USE', 'tool_use'], ['TOOL_CALL', 'tool_use'], ['TOOL_USE_REQUEST', 'tool_use'],
+    ['CONTENT_FILTERED', 'content_filter'], ['GUARDRAIL', 'content_filter'],
+]);
+
+function kiroResponseFailure(code, label) {
+    return Object.assign(new Error(`[Kiro] ${label}`), {
+        isRetryableUpstreamResponseFailure: true,
+        responseFailureCode: code,
+        responseFailureLabel: label,
+    });
+}
+
+function resolveKiroStopReason(reason) {
+    const mapped = KIRO_STOP_REASONS.get(reason);
+    if (!mapped) {
+        throw kiroResponseFailure('KIRO_INCOMPLETE_STREAM', reason
+            ? `unknown upstream stop reason: ${reason}` : 'upstream stream ended without metadataEvent.stopReason');
     }
-    if (typeof input === 'string') {
-        return input;
+    if (mapped === 'content_filter') {
+        logger.warn(`[Kiro] Upstream ended generation with metadataEvent.stopReason=${reason}; preserving content_filter (not retryable).`);
     }
-    if (typeof input === 'object') {
+    return mapped;
+}
+
+function accumulateKiroToolEvent(calls, event) {
+    // 老帧的 input/stop 有时不带 ID：只有一个打开的调用时才能安全归属。
+    let id = event.toolUseId;
+    if (!id) {
+        const open = [...calls].filter(([, call]) => !call.done);
+        if (open.length !== 1) {
+            throw kiroResponseFailure('KIRO_INCOMPLETE_TOOL_CALL', 'upstream returned a tool fragment without an unambiguous ID');
+        }
+        id = open[0][0];
+    }
+    const call = calls.get(id) ?? { name: '', input: '', done: false };
+    if (call.done) return;
+    if (event.name) call.name = event.name;
+    if (typeof event.input === 'string') call.input += event.input;
+    else if (event.input && typeof event.input === 'object') call.input = JSON.stringify(event.input);
+    if (event.stop === true) call.done = true;
+    calls.set(id, call);
+}
+
+function finalizeKiroToolEvents(calls, stopReason, toolNameMaps) {
+    if (stopReason !== 'tool_use') return [];
+    const result = [];
+    for (const [id, call] of calls) {
+        if (call.name === KIRO_PLACEHOLDER_TOOL_NAME) continue;
         try {
-            return JSON.stringify(input);
-        } catch (e) {
-            return String(input);
+            if (!call.name || !call.done) throw new Error('incomplete tool call');
+            const args = call.input.trim() ? JSON.parse(call.input) : {};
+            if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('invalid tool input');
+            result.push({ id, name: toolNameMaps?.fromKiroName?.(call.name) ?? call.name, args });
+        } catch {
+            throw kiroResponseFailure('KIRO_INCOMPLETE_TOOL_CALL', 'upstream returned an incomplete tool call');
         }
     }
-    return String(input);
+    if (result.length === 0) {
+        throw kiroResponseFailure('KIRO_INCOMPLETE_TOOL_CALL', 'upstream ended with TOOL_USE but returned no callable tool');
+    }
+    return result;
+}
+
+function emitNativeKiroReasoning(config) {
+    return ['1', 'true'].includes(String(config?.KIRO_EMIT_REASONING ?? process.env.KIRO_EMIT_REASONING ?? '1').trim().toLowerCase());
 }
 
 function normalizeContextLength(value) {
@@ -340,6 +393,17 @@ function findRealTag(text, tag, startIndex = 0) {
         
         searchStart = pos + 1;
     }
+}
+
+// Only hold a suffix that could still become an inline opening tag in the next frame.
+function safeKiroTextPrefixLength(text) {
+    const tag = KIRO_THINKING.START_TAG;
+    for (let n = Math.min(text.length, tag.length - 1); n > 0; n--) {
+        const start = text.length - n;
+        if (text.endsWith(tag.slice(0, n)) && !isQuoteCharAt(text, start - 1)) return start;
+    }
+    // Keep a trailing backslash so a split escaped newline is decoded together.
+    return text.endsWith('\\') ? text.length - 1 : text.length;
 }
 
 function isWhitespaceOnly(text) {
@@ -590,7 +654,7 @@ function deduplicateToolCalls(toolCalls) {
     const uniqueToolCalls = [];
 
     for (const tc of toolCalls) {
-        const key = `${tc.function.name}-${tc.function.arguments}`;
+        const key = tc.id || `${tc.function.name}-${tc.function.arguments}`;
         if (!seen.has(key)) {
             seen.add(key);
             uniqueToolCalls.push(tc);
@@ -1956,73 +2020,34 @@ async saveCredentialsToFile(filePath, newData) {
         let tokenUsage = null;
         let contextUsagePercentage = null;
         const toolCalls = [];
-        let currentToolCallDict = null;
-        // 记录被忽略的占位工具调用 id（详见 KIRO_PLACEHOLDER_TOOL_NAME 说明）
-        const ignoredToolUseIds = new Set();
+        const pendingToolCalls = new Map();
+        let upstreamStopReason = null;
+        let sawReasoning = false;
 
         // 1. 优先尝试标准 AWS Event Stream 二进制帧解析（与 decode_eventstream.py 一致）
-        const { events: frameEvents } = this.parseAwsEventStreamBuffer(rawBuf);
+        const { events: frameEvents, remaining } = this.parseAwsEventStreamBuffer(rawBuf);
+        if (frameEvents.length > 0 && remaining.length > 0) {
+            throw kiroResponseFailure('KIRO_INCOMPLETE_STREAM', 'upstream stream ended with a partial event frame');
+        }
         if (frameEvents.length > 0) {
             for (const event of frameEvents) {
                 if (event.type === 'content' && event.data) {
                     fullContent += event.data;
-                } else if (event.type === 'reasoning' && event.data) {
-                    reasoningContent += event.data;
+                } else if (event.type === 'reasoning') {
+                    sawReasoning = true;
+                    if (event.data && emitNativeKiroReasoning(this.config)) reasoningContent += event.data;
                 } else if (event.type === 'tokenUsage' && event.data) {
                     tokenUsage = event.data;
                 } else if (event.type === 'contextUsage' && event.data?.contextUsagePercentage !== undefined) {
                     contextUsagePercentage = event.data.contextUsagePercentage;
                 } else if (event.type === 'toolUse' && event.data) {
-                    const tc = event.data;
-                    if (tc.name === KIRO_PLACEHOLDER_TOOL_NAME || (tc.toolUseId && ignoredToolUseIds.has(tc.toolUseId))) {
-                        if (tc.toolUseId && !ignoredToolUseIds.has(tc.toolUseId)) {
-                            logger.warn(`[Kiro] Model attempted to call placeholder tool '${KIRO_PLACEHOLDER_TOOL_NAME}'; dropping it (no real tools were available for this request).`);
-                            ignoredToolUseIds.add(tc.toolUseId);
-                        }
-                        continue;
-                    }
-                    if (currentToolCallDict && currentToolCallDict.id !== tc.toolUseId) {
-                        toolCalls.push(currentToolCallDict);
-                        currentToolCallDict = null;
-                    }
-                    if (!currentToolCallDict) {
-                        currentToolCallDict = {
-                            id: tc.toolUseId,
-                            type: "function",
-                            function: {
-                                name: toolNameMaps?.fromKiroName ? toolNameMaps.fromKiroName(tc.name) : tc.name,
-                                arguments: ""
-                            }
-                        };
-                    }
-                    if (tc.input) {
-                        currentToolCallDict.function.arguments += normalizeKiroToolInput(tc.input);
-                    }
-                    if (tc.stop) {
-                        try {
-                            const args = JSON.parse(currentToolCallDict.function.arguments);
-                            currentToolCallDict.function.arguments = JSON.stringify(args);
-                        } catch (e) {
-                            logger.warn(`[Kiro] Tool call arguments not valid JSON: ${currentToolCallDict.function.arguments}`);
-                        }
-                        toolCalls.push(currentToolCallDict);
-                        currentToolCallDict = null;
-                    }
-                } else if (event.type === 'toolUseInput' && event.data) {
-                    if (currentToolCallDict && event.data.input) {
-                        currentToolCallDict.function.arguments += normalizeKiroToolInput(event.data.input);
-                    }
-                } else if (event.type === 'toolUseStop' && event.data?.stop) {
-                    if (currentToolCallDict) {
-                        try {
-                            const args = JSON.parse(currentToolCallDict.function.arguments);
-                            currentToolCallDict.function.arguments = JSON.stringify(args);
-                        } catch (e) {
-                            logger.warn(`[Kiro] Tool call arguments not valid JSON: ${currentToolCallDict.function.arguments}`);
-                        }
-                        toolCalls.push(currentToolCallDict);
-                        currentToolCallDict = null;
-                    }
+                    accumulateKiroToolEvent(pendingToolCalls, event.data);
+                } else if (event.type === 'stopReason') {
+                    upstreamStopReason = event.data;
+                } else if (event.type === 'exception') {
+                    throw event.data.error;
+                } else if (event.type === 'invalidState') {
+                    throw new Error(`[Kiro] InvalidStateEvent: ${event.data.message || event.data.reason || 'unknown'}`);
                 }
             }
         } else {
@@ -2048,39 +2073,14 @@ async saveCredentialsToFile(filePath, newData) {
                     try {
                         const eventData = JSON.parse(jsonCandidate);
 
-                        if (eventData.name && eventData.toolUseId) {
-                            if (eventData.name === KIRO_PLACEHOLDER_TOOL_NAME || ignoredToolUseIds.has(eventData.toolUseId)) {
-                                if (!ignoredToolUseIds.has(eventData.toolUseId)) {
-                                    logger.warn(`[Kiro] Model attempted to call placeholder tool '${KIRO_PLACEHOLDER_TOOL_NAME}'; dropping it (no real tools were available for this request).`);
-                                    ignoredToolUseIds.add(eventData.toolUseId);
-                                }
-                            } else {
-                                if (!currentToolCallDict) {
-                                    currentToolCallDict = {
-                                        id: eventData.toolUseId,
-                                        type: "function",
-                                        function: {
-                                            name: toolNameMaps?.fromKiroName ? toolNameMaps.fromKiroName(eventData.name) : eventData.name,
-                                            arguments: ""
-                                        }
-                                    };
-                                }
-                                if (eventData.input) {
-                                    currentToolCallDict.function.arguments += normalizeKiroToolInput(eventData.input);
-                                }
-                                if (eventData.stop) {
-                                    try {
-                                        const args = JSON.parse(currentToolCallDict.function.arguments);
-                                        currentToolCallDict.function.arguments = JSON.stringify(args);
-                                    } catch (e) {
-                                        logger.warn(`[Kiro] Tool call arguments not valid JSON: ${currentToolCallDict.function.arguments}`);
-                                    }
-                                    toolCalls.push(currentToolCallDict);
-                                    currentToolCallDict = null;
-                                }
-                            }
-                        } else if (eventData.reasoningText !== undefined || eventData.text !== undefined) {
-                            reasoningContent += (eventData.reasoningText ?? eventData.text ?? '');
+                        if (typeof eventData.stopReason === 'string' && eventData.stopReason.trim()) {
+                            upstreamStopReason = eventData.stopReason.trim().toUpperCase();
+                        } else if (eventData.toolUseId || eventData.input !== undefined || eventData.stop !== undefined) {
+                            accumulateKiroToolEvent(pendingToolCalls, eventData);
+                        } else if (eventData.reasoningText !== undefined || eventData.text !== undefined || eventData.redactedContent !== undefined) {
+                            sawReasoning = true;
+                            const text = eventData.reasoningText ?? eventData.text;
+                            if (typeof text === 'string' && emitNativeKiroReasoning(this.config)) reasoningContent += text;
                         } else if (!eventData.followupPrompt && eventData.content) {
                             fullContent += eventData.content;
                         }
@@ -2092,16 +2092,15 @@ async saveCredentialsToFile(filePath, newData) {
             }
         }
 
-        // 如果还有未完成的工具调用，添加到列表中
-        if (currentToolCallDict) {
-            toolCalls.push(currentToolCallDict);
+        const stopReason = resolveKiroStopReason(upstreamStopReason);
+        for (const { id, name, args } of finalizeKiroToolEvents(pendingToolCalls, stopReason)) {
+            toolCalls.push({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
         }
 
         // 检查解析后文本中的 bracket 格式工具调用
         const bracketToolCalls = parseBracketToolCalls(fullContent);
-        if (bracketToolCalls) {
-            toolCalls.push(...bracketToolCalls);
-            // 从响应文本中移除工具调用文本
+        if (stopReason === 'tool_use' && bracketToolCalls) {
+            // 仅清理旧格式文本标记，不将其转成额外的可执行调用。
             for (const tc of bracketToolCalls) {
                 const funcName = tc.function.name;
                 const escapedName = funcName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2115,6 +2114,8 @@ async saveCredentialsToFile(filePath, newData) {
         return {
             content: fullContent || '',
             reasoningContent: reasoningContent || '',
+            sawReasoning,
+            stopReason,
             toolCalls: uniqueToolCalls,
             tokenUsage,
             contextUsagePercentage
@@ -2497,38 +2498,10 @@ async saveCredentialsToFile(filePath, newData) {
     _processApiResponse(response) {
         const toolNameMaps = response?._kiroToolNameMaps;
         const rawData = response.data;
-        const rawResponseText = Buffer.isBuffer(rawData) ? rawData.toString('utf8') : String(rawData || '');
-        //logger.info(`[Kiro] Raw response length: ${rawResponseText.length}`);
-        if (rawResponseText.includes("[Called")) {
-            logger.info("[Kiro] Raw response contains [Called marker.");
-        }
-
-        // 1. Parse structured events and bracket calls from parsed content
         const parsedFromEvents = this.parseEventStreamChunk(rawData, toolNameMaps);
         let fullResponseText = parsedFromEvents.content;
         const reasoningContent = parsedFromEvents.reasoningContent || '';
-        let allToolCalls = [...parsedFromEvents.toolCalls]; // clone
-        //logger.info(`[Kiro] Found ${allToolCalls.length} tool calls from event stream parsing.`);
-
-        // 2. Crucial fix from Python example: Parse bracket tool calls from the original raw response
-        const rawBracketToolCalls = parseBracketToolCalls(rawResponseText);
-        if (rawBracketToolCalls) {
-            //logger.info(`[Kiro] Found ${rawBracketToolCalls.length} bracket tool calls in raw response.`);
-            allToolCalls.push(...restoreKiroToolCallNames(rawBracketToolCalls, toolNameMaps));
-        }
-
-        // 2.5. 兜底过滤：占位工具 no_tool_available 理论上只会走结构化事件分支（已在
-        // parseEventStreamChunk 中忽略），这里再兜底一次，防止它以 bracket 文本格式
-        // ("[Called no_tool_available with args: {}]") 漏网被当作真实工具调用转发出去。
-        const beforePlaceholderFilter = allToolCalls.length;
-        allToolCalls = allToolCalls.filter(tc => tc?.function?.name !== KIRO_PLACEHOLDER_TOOL_NAME);
-        if (allToolCalls.length !== beforePlaceholderFilter) {
-            logger.warn(`[Kiro] Dropped placeholder tool '${KIRO_PLACEHOLDER_TOOL_NAME}' call(s) from non-stream response (no real tools were available for this request).`);
-        }
-
-        // 3. Deduplicate all collected tool calls
-        const uniqueToolCalls = deduplicateToolCalls(allToolCalls);
-        //logger.info(`[Kiro] Total unique tool calls after deduplication: ${uniqueToolCalls.length}`);
+        const uniqueToolCalls = parsedFromEvents.toolCalls;
 
         // 4. Clean up response text by removing all tool call syntax from the final text.
         // The text from parseEventStreamChunk is already partially cleaned.
@@ -2552,6 +2525,8 @@ async saveCredentialsToFile(filePath, newData) {
         return {
             responseText: fullResponseText,
             reasoningText: cleanReasoning,
+            sawReasoning: parsedFromEvents.sawReasoning,
+            stopReason: parsedFromEvents.stopReason,
             toolCalls: uniqueToolCalls,
             tokenUsage: parsedFromEvents.tokenUsage || null,
             contextUsagePercentage: parsedFromEvents.contextUsagePercentage ?? null
@@ -2581,12 +2556,7 @@ async saveCredentialsToFile(filePath, newData) {
         const response = await this.callApi('', finalModel, requestBody);
 
         try {
-            const { responseText, reasoningText, toolCalls, tokenUsage } = this._processApiResponse(response);
-
-            if (responseText === '' && !reasoningText && toolCalls.length === 0) {
-                logger.warn('[Kiro] Empty response detected in generateContent (no text/tool calls received from upstream); signalling for retry.');
-                throw createKiroEmptyResponseError();
-            }
+            const { responseText, reasoningText, sawReasoning, stopReason, toolCalls, tokenUsage } = this._processApiResponse(response);
 
             if (tokenUsage && Number.isFinite(Number(tokenUsage.uncachedInputTokens))) {
                 inputTokens = Number(tokenUsage.uncachedInputTokens);
@@ -2607,7 +2577,14 @@ async saveCredentialsToFile(filePath, newData) {
                     ? this._toClaudeContentBlocksFromKiroText(responseText)
                     : responseText;
             }
-            return this.buildClaudeResponse(contentForClaude, false, 'assistant', model, toolCalls, inputTokens);
+            const responseMessage = this.buildClaudeResponse(contentForClaude, false, 'assistant', model, toolCalls, inputTokens);
+            if (stopReason === 'end_turn' && toolCalls.length === 0 &&
+                !responseMessage.content.some(block => block.type === 'text' && !isWhitespaceOnly(block.text))) {
+                throw sawReasoning || responseMessage.content.some(block => block.type === 'thinking')
+                    ? kiroResponseFailure('THINKING_ONLY_RESPONSE', 'thinking-only response') : createKiroEmptyResponseError();
+            }
+            responseMessage.stop_reason = stopReason;
+            return responseMessage;
         } catch (error) {
             logger.error('[Kiro] Error in generateContent:', error);
             throw error;
@@ -2680,41 +2657,30 @@ async saveCredentialsToFile(filePath, newData) {
             // 事件分类：优先按上游声明的 :event-type 分发（type-based，兼容大小写驼峰）。
             switch (eventType) {
                 case 'assistantResponseEvent':
-                    if (parsed.content !== undefined && !parsed.followupPrompt) {
+                    if (typeof parsed.content === 'string' && !parsed.followupPrompt) {
                         events.push({ type: 'content', data: parsed.content });
                     }
                     break;
                 case 'reasoningContentEvent': {
-                    // 思考流：decode 文档中为 reasoningText / redactedContent，也兼容 text
-                    const reasoningChunk = parsed.reasoningText ?? parsed.text;
-                    if (reasoningChunk !== undefined) {
-                        events.push({ type: 'reasoning', data: reasoningChunk });
-                    }
+                    const text = parsed.reasoningText ?? parsed.text;
+                    // 仅提取明文；密文只记为思考事件，不进入生成内容或 token 估算。
+                    events.push({ type: 'reasoning', data: typeof text === 'string' ? text : null });
                     break;
                 }
-                case 'toolUseEvent':
-                    // 工具调用：同一个 event-type 下含开始/续传/结束三种，按 payload 字段区分
-                    if (parsed.name && parsed.toolUseId) {
-                        events.push({
-                            type: 'toolUse',
-                            data: {
-                                name: parsed.name,
-                                toolUseId: parsed.toolUseId,
-                                input: normalizeKiroToolInput(parsed.input),
-                                stop: parsed.stop || false
-                            }
-                        });
-                    } else if (parsed.input !== undefined && !parsed.name) {
-                        events.push({
-                            type: 'toolUseInput',
-                            data: {
-                                toolUseId: parsed.toolUseId,
-                                input: normalizeKiroToolInput(parsed.input)
-                            }
-                        });
-                    } else if (parsed.stop !== undefined) {
-                        events.push({ type: 'toolUseStop', data: { stop: parsed.stop } });
+                case 'metadataEvent':
+                    if (typeof parsed.stopReason === 'string' && parsed.stopReason.trim()) {
+                        events.push({ type: 'stopReason', data: parsed.stopReason.trim().toUpperCase() });
                     }
+                    break;
+                case 'initial-response':
+                    break;
+                case 'toolUseEvent':
+                    events.push({ type: 'toolUse', data: {
+                        toolUseId: parsed.toolUseId ?? parsed.tool_use_id,
+                        name: parsed.name,
+                        input: parsed.input,
+                        stop: parsed.stop,
+                    } });
                     break;
                 case 'contextUsageEvent':
                     if (parsed.contextUsagePercentage !== undefined) {
@@ -2742,16 +2708,12 @@ async saveCredentialsToFile(filePath, newData) {
                         events.push({ type: 'contextUsage', data: { contextUsagePercentage: parsed.contextUsagePercentage } });
                     } else if (parsed.uncachedInputTokens !== undefined || parsed.outputTokens !== undefined) {
                         events.push({ type: 'tokenUsage', data: parsed });
-                    } else if (parsed.content !== undefined && !parsed.followupPrompt) {
+                    } else if (typeof parsed.content === 'string' && !parsed.followupPrompt) {
                         events.push({ type: 'content', data: parsed.content });
                     } else if (parsed.reasoningText !== undefined || parsed.text !== undefined) {
                         events.push({ type: 'reasoning', data: parsed.reasoningText ?? parsed.text });
-                    } else if (parsed.name && parsed.toolUseId) {
-                        events.push({ type: 'toolUse', data: { name: parsed.name, toolUseId: parsed.toolUseId, input: normalizeKiroToolInput(parsed.input), stop: parsed.stop || false } });
-                    } else if (parsed.input !== undefined && !parsed.name) {
-                        events.push({ type: 'toolUseInput', data: { toolUseId: parsed.toolUseId, input: normalizeKiroToolInput(parsed.input) } });
-                    } else if (parsed.stop !== undefined) {
-                        events.push({ type: 'toolUseStop', data: { stop: parsed.stop } });
+                    } else if (parsed.toolUseId || parsed.input !== undefined || parsed.stop !== undefined) {
+                        events.push({ type: 'toolUse', data: parsed });
                     }
                     // {"signature":...} 签名事件、metering 等无内容意义的类型：静默忽略
                     break;
@@ -2869,7 +2831,6 @@ async saveCredentialsToFile(filePath, newData) {
 
             stream = response.data;
             let buffer = Buffer.alloc(0);
-            let lastContentEvent = null;  // 用于检测连续重复的 content 事件
 
             for await (const chunk of stream) {
                 const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -2879,7 +2840,7 @@ async saveCredentialsToFile(filePath, newData) {
                 const { events, remaining } = this.parseAwsEventStreamBuffer(buffer);
                 buffer = remaining;
                 
-                // yield 所有事件，但过滤连续完全相同的 content 事件（Kiro API 有时会重复发送）
+                // 不按内容去重：相邻两个相同文本帧也可能是合法增量。
                 for (const event of events) {
                     if (event.type === 'exception' && event.data?.error) {
                         throw event.data.error;
@@ -2888,12 +2849,6 @@ async saveCredentialsToFile(filePath, newData) {
                         invalidErr.kiroInvalidState = event.data;
                         throw invalidErr;
                     } else if (event.type === 'content' && event.data) {
-                        // 检查是否与上一个 content 事件完全相同
-                        if (lastContentEvent === event.data) {
-                            // 跳过重复的内容
-                            continue;
-                        }
-                        lastContentEvent = event.data;
                         hasYieldedContent = true;
                         yield { type: 'content', content: event.data };
                     } else if (event.type === 'reasoning') {
@@ -2901,22 +2856,18 @@ async saveCredentialsToFile(filePath, newData) {
                         yield { type: 'reasoning', reasoning: event.data };
                     } else if (event.type === 'toolUse') {
                         hasYieldedContent = true;
-                        const toolUse = {
-                            ...event.data,
-                            name: toolNameMaps?.fromKiroName ? toolNameMaps.fromKiroName(event.data?.name) : event.data?.name
-                        };
-                        yield { type: 'toolUse', toolUse };
-                    } else if (event.type === 'toolUseInput') {
-                        hasYieldedContent = true;
-                        yield { type: 'toolUseInput', input: event.data.input };
-                    } else if (event.type === 'toolUseStop') {
-                        yield { type: 'toolUseStop', stop: event.data.stop };
+                        yield { type: 'toolUse', toolUse: event.data, toolNameMaps };
+                    } else if (event.type === 'stopReason') {
+                        yield { type: 'stopReason', stopReason: event.data };
                     } else if (event.type === 'contextUsage') {
                         yield { type: 'contextUsage', contextUsagePercentage: event.data.contextUsagePercentage };
                     } else if (event.type === 'tokenUsage') {
                         yield { type: 'tokenUsage', tokenUsage: event.data };
                     }
                 }
+            }
+            if (buffer.length > 0) {
+                throw kiroResponseFailure('KIRO_INCOMPLETE_STREAM', 'upstream stream ended with a partial event frame');
             }
         } catch (error) {
             // 确保出错时关闭流
@@ -3115,15 +3066,14 @@ async saveCredentialsToFile(filePath, newData) {
 
         const createTextDeltaEvents = (text) => {
             if (!text) return [];
-            if (!isWhitespaceOnly(text)) {
+            const decodedText = text.replace(/(?<!\\)\\n/g, '\n');
+            if (!isWhitespaceOnly(decodedText)) {
                 streamState.hasVisibleText = true;
             }
             const events = [];
             // Anthropic 内容块不能重叠；正文开始前先关闭仍处于打开状态的思考块。
             events.push(...stopBlock(streamState.thinkingBlockIndex));
             events.push(...ensureBlockStart('text'));
-            // 将转义的换行符转换为真实换行符，确保流式输出显示正常
-            const decodedText = text.replace(/(?<!\\)\\n/g, '\n');
             events.push({
                 type: "content_block_delta",
                 index: streamState.textBlockIndex,
@@ -3160,11 +3110,9 @@ async saveCredentialsToFile(filePath, newData) {
             let totalContent = '';
             let outputTokens = 0;
             let upstreamTokenUsage = null;
-            const toolCalls = [];
-            let currentToolCall = null; // 用于累积结构化工具调用
-            const toolUseBlockIndexes = new Map(); // toolUseId -> content block index
-            // 记录被忽略的占位工具调用 id（详见 KIRO_PLACEHOLDER_TOOL_NAME 说明）
-            const ignoredToolUseIds = new Set();
+            const pendingToolCalls = new Map();
+            let toolNameMaps = null;
+            let upstreamStopReason = null;
 
             const estimatedInputTokens = this.estimateInputTokens(requestBody);
 
@@ -3193,12 +3141,15 @@ async saveCredentialsToFile(filePath, newData) {
                     contextUsagePercentage = event.contextUsagePercentage;
                 } else if (event.type === 'tokenUsage' && event.tokenUsage) {
                     upstreamTokenUsage = event.tokenUsage;
-                } else if (event.type === 'reasoning' && event.reasoning) {
-                    // 原生 reasoning 流（reasoningContentEvent）：直接走 thinking 输出通道，
-                    // 不经过 <thinking> 标签扫描（新模型的思考不再内联在 content 标签里）。
-                    totalContent += event.reasoning;
-                    yield* pushEvents(createThinkingDeltaEvents(event.reasoning));
-                    continue;
+                } else if (event.type === 'stopReason') {
+                    // 记录后继续读；usage 与工具分片仍可能在 metadata 之后到达。
+                    upstreamStopReason = event.stopReason;
+                } else if (event.type === 'reasoning') {
+                    streamState.hasThinkingContent = true;
+                    if (event.reasoning && emitNativeKiroReasoning(this.config)) {
+                        totalContent += event.reasoning;
+                        yield* pushEvents(createThinkingDeltaEvents(event.reasoning));
+                    }
                 } else if (event.type === 'content' && event.content) {
                     totalContent += event.content;
 
@@ -3234,7 +3185,7 @@ async saveCredentialsToFile(filePath, newData) {
                                 continue;
                             }
 
-                            const safeLen = Math.max(0, streamState.buffer.length - KIRO_THINKING.START_TAG.length);
+                            const safeLen = safeKiroTextPrefixLength(streamState.buffer);
                             if (safeLen > 0) {
                                 const safeText = streamState.buffer.slice(0, safeLen);
                                 if (safeText) {
@@ -3314,179 +3265,9 @@ async saveCredentialsToFile(filePath, newData) {
 
                     yield* pushEvents(events);
                 } else if (event.type === 'toolUse') {
-                    const tc = event.toolUse;
-
-                    // 占位工具 no_tool_available 被"调用"：整条丢弃，不生成任何 tool_use 内容块，
-                    // 也不计入 totalContent，避免把这个空操作工具调用转发给客户端导致本轮无实质输出。
-                    if (tc.name === KIRO_PLACEHOLDER_TOOL_NAME || (tc.toolUseId && ignoredToolUseIds.has(tc.toolUseId))) {
-                        if (tc.toolUseId && !ignoredToolUseIds.has(tc.toolUseId)) {
-                            logger.warn(`[Kiro] Model attempted to call placeholder tool '${KIRO_PLACEHOLDER_TOOL_NAME}'; dropping it (no real tools were available for this request).`);
-                            ignoredToolUseIds.add(tc.toolUseId);
-                        }
-                        continue;
-                    }
-
-                    const toolEvents = [];
-
-                    // 统计工具调用的内容到 totalContent（用于 token 计算）
-                    if (tc.name) totalContent += tc.name;
-                    if (tc.input) totalContent += tc.input;
-
-                    // 工具调用事件（包含 name 和 toolUseId）
-                    if (tc.name && tc.toolUseId) {
-                        // 工具块开始前关闭当前文本/思考块，避免 Anthropic 内容块重叠。
-                        toolEvents.push(...stopBlock(streamState.textBlockIndex));
-                        toolEvents.push(...stopBlock(streamState.thinkingBlockIndex));
-
-                        // 同一工具调用续传
-                        if (currentToolCall && currentToolCall.toolUseId === tc.toolUseId) {
-                            currentToolCall.input += tc.input || '';
-                        } else {
-                            // 切换到新的工具调用前，先收尾旧调用
-                            if (currentToolCall) {
-                                const prevBlockIndex = toolUseBlockIndexes.get(currentToolCall.toolUseId);
-                                let parsedInput = currentToolCall.input;
-                                try {
-                                    parsedInput = JSON.parse(currentToolCall.input);
-                                } catch (e) {
-                                    // input 不是有效 JSON，保持原样
-                                }
-                                toolCalls.push({
-                                    toolUseId: currentToolCall.toolUseId,
-                                    name: currentToolCall.name,
-                                    input: parsedInput
-                                });
-                                if (prevBlockIndex != null) {
-                                    toolEvents.push({ type: "content_block_stop", index: prevBlockIndex });
-                                    toolUseBlockIndexes.delete(currentToolCall.toolUseId);
-                                }
-                            }
-
-                            const blockIndex = streamState.nextBlockIndex++;
-                            toolUseBlockIndexes.set(tc.toolUseId, blockIndex);
-                            toolEvents.push({
-                                type: "content_block_start",
-                                index: blockIndex,
-                                content_block: {
-                                    type: "tool_use",
-                                    id: tc.toolUseId || `tool_${uuidv4()}`,
-                                    name: tc.name,
-                                    input: {}
-                                }
-                            });
-
-                            currentToolCall = {
-                                toolUseId: tc.toolUseId,
-                                name: tc.name,
-                                input: ''
-                            };
-                            currentToolCall.input += tc.input || '';
-                        }
-
-                        // 实时向前端推送工具参数增量
-                        if (tc.input) {
-                            const blockIndex = toolUseBlockIndexes.get(tc.toolUseId);
-                            if (blockIndex != null) {
-                                toolEvents.push({
-                                    type: "content_block_delta",
-                                    index: blockIndex,
-                                    delta: {
-                                        type: "input_json_delta",
-                                        partial_json: tc.input
-                                    }
-                                });
-                            }
-                        }
-
-                        // 如果这个事件包含 stop，立即结束当前工具块
-                        if (tc.stop && currentToolCall) {
-                            let parsedInput = currentToolCall.input;
-                            try {
-                                parsedInput = JSON.parse(currentToolCall.input);
-                            } catch (e) {
-                                // input 不是有效 JSON，保持原样
-                            }
-                            toolCalls.push({
-                                toolUseId: currentToolCall.toolUseId,
-                                name: currentToolCall.name,
-                                input: parsedInput
-                            });
-
-                            const blockIndex = toolUseBlockIndexes.get(currentToolCall.toolUseId);
-                            if (blockIndex != null) {
-                                toolEvents.push({ type: "content_block_stop", index: blockIndex });
-                                toolUseBlockIndexes.delete(currentToolCall.toolUseId);
-                            }
-                            currentToolCall = null;
-                        }
-                    }
-
-                    if (toolEvents.length > 0) {
-                        yield* pushEvents(toolEvents);
-                    }
-                } else if (event.type === 'toolUseInput') {
-                    // 工具调用的 input 续传事件
-                    const inputDelta = normalizeKiroToolInput(event.input);
-                    // 统计 input 内容到 totalContent（用于 token 计算）
-                    if (inputDelta) {
-                        totalContent += inputDelta;
-                    }
-                    if (currentToolCall) {
-                        currentToolCall.input += inputDelta;
-                        const blockIndex = toolUseBlockIndexes.get(currentToolCall.toolUseId);
-                        if (blockIndex != null && inputDelta) {
-                            yield* pushEvents([{
-                                type: "content_block_delta",
-                                index: blockIndex,
-                                delta: {
-                                    type: "input_json_delta",
-                                    partial_json: inputDelta
-                                }
-                            }]);
-                        }
-                    }
-                } else if (event.type === 'toolUseStop') {
-                    // 工具调用结束事件
-                    if (currentToolCall && event.stop) {
-                        let parsedInput = currentToolCall.input;
-                        try {
-                            parsedInput = JSON.parse(currentToolCall.input);
-                        } catch (e) {
-                            // input 不是有效 JSON，保持原样
-                        }
-                        toolCalls.push({
-                            toolUseId: currentToolCall.toolUseId,
-                            name: currentToolCall.name,
-                            input: parsedInput
-                        });
-
-                        const blockIndex = toolUseBlockIndexes.get(currentToolCall.toolUseId);
-                        if (blockIndex != null) {
-                            yield* pushEvents([{ type: "content_block_stop", index: blockIndex }]);
-                            toolUseBlockIndexes.delete(currentToolCall.toolUseId);
-                        }
-                        currentToolCall = null;
-                    }
+                    accumulateKiroToolEvent(pendingToolCalls, event.toolUse);
+                    toolNameMaps ??= event.toolNameMaps;
                 }
-            }
-            
-            // 处理未完成的工具调用（如果流提前结束）
-            if (currentToolCall) {
-                let parsedInput = currentToolCall.input;
-                try {
-                    parsedInput = JSON.parse(currentToolCall.input);
-                } catch (e) {}
-                toolCalls.push({
-                    toolUseId: currentToolCall.toolUseId,
-                    name: currentToolCall.name,
-                    input: parsedInput
-                });
-                const blockIndex = toolUseBlockIndexes.get(currentToolCall.toolUseId);
-                if (blockIndex != null) {
-                    yield* pushEvents([{ type: "content_block_stop", index: blockIndex }]);
-                    toolUseBlockIndexes.delete(currentToolCall.toolUseId);
-                }
-                currentToolCall = null;
             }
 
             if (thinkingRequested && (streamState.inThinking || streamState.buffer || streamState.pendingTextBeforeThinking)) {
@@ -3524,41 +3305,22 @@ async saveCredentialsToFile(filePath, newData) {
                 streamState.buffer = '';
             }
 
-            // 原生 reasoningContentEvent 没有 </thinking> 标签；流尾必须显式关闭其 thinking 块。
-            // 若接下来需要为纯思考响应补最小文本块，也要先完成这个 stop。
+            const stopReason = resolveKiroStopReason(upstreamStopReason);
+            const toolCalls = finalizeKiroToolEvents(pendingToolCalls, stopReason, toolNameMaps);
+            if (stopReason === 'end_turn' && !streamState.hasVisibleText) {
+                throw streamState.hasThinkingContent
+                    ? kiroResponseFailure('THINKING_ONLY_RESPONSE', 'thinking-only response') : createKiroEmptyResponseError();
+            }
+
             yield* pushEvents(stopBlock(streamState.thinkingBlockIndex));
-
-            const emittedOnlyThinking = thinkingRequested &&
-                streamState.hasThinkingContent &&
-                !streamState.hasVisibleText &&
-                toolCalls.length === 0;
-            if (emittedOnlyThinking) {
-                logger.warn('[Kiro Stream] Thinking-only response received; emitting minimal text block and max_tokens stop_reason');
-                yield* pushEvents(createTextDeltaEvents(' '));
-            }
-
-            // 真正的空响应：没有文本、没有工具调用、也没有思考内容——Kiro 上游静默地什么都没生成。
-            // 不再伪造一次成功的 end_turn，而是抛出可重试的错误，交给上层的凭证切换重试逻辑处理。
-            if (totalContent === '' && toolCalls.length === 0 && !emittedOnlyThinking) {
-                logger.warn('[Kiro Stream] Empty response detected (no content/toolUse/thinking events received from upstream); signalling for retry.');
-                throw createKiroEmptyResponseError();
-            }
-
             yield* pushEvents(stopBlock(streamState.textBlockIndex));
-
-            // 检查文本内容中的 bracket 格式工具调用
-            const bracketToolCalls = parseBracketToolCalls(totalContent);
-            if (bracketToolCalls && bracketToolCalls.length > 0) {
-                for (const btc of bracketToolCalls) {
-                    toolCalls.push({
-                        toolUseId: btc.id || `tool_${uuidv4()}`,
-                        name: btc.function.name,
-                        input: JSON.parse(btc.function.arguments || '{}')
-                    });
-                }
+            // 整批验证后再发，避免客户端执行截断或串线的工具调用。
+            for (const { id, name, args } of toolCalls) {
+                const index = streamState.nextBlockIndex++;
+                yield { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } };
+                yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(args) } };
+                yield { type: 'content_block_stop', index };
             }
-
-            // 3. 工具调用在流中实时发送，这里不再批量补发
 
             // 计算 output tokens
             const contentBlocksForCount = thinkingRequested
@@ -3570,7 +3332,7 @@ async saveCredentialsToFile(filePath, newData) {
             outputTokens = this.countTextTokens(plainForCount);
 
             for (const tc of toolCalls) {
-                outputTokens += this.countTextTokens(JSON.stringify(tc.input || {}));
+                outputTokens += this.countTextTokens(JSON.stringify(tc.args));
             }
 
             let cacheCreationInputTokens = 0;
@@ -3605,7 +3367,7 @@ async saveCredentialsToFile(filePath, newData) {
             // 4. 发送 message_delta 事件
             yield {
                 type: "message_delta",
-                delta: { stop_reason: toolCalls.length > 0 ? "tool_use" : (emittedOnlyThinking ? "max_tokens" : "end_turn") },
+                delta: { stop_reason: stopReason },
                 usage: {
                     input_tokens: inputTokens,
                     output_tokens: outputTokens,
@@ -3618,44 +3380,35 @@ async saveCredentialsToFile(filePath, newData) {
             yield { type: "message_stop" };
 
         } catch (error) {
-            if (!error.isEmptyUpstreamResponse) {
+            if (!error.isEmptyUpstreamResponse && !error.isRetryableUpstreamResponseFailure) {
                 logger.error('[Kiro] Error in streaming generation:', error?.stack || error?.message || String(error));
             }
             throw error;
         }
     }
 
-    // 对外暴露的流式生成入口：包装 _generateContentStreamRaw，缓存其第一个产出的
-    // message_start 事件，直到确认后续确实产出过内容才转发出去。
-    //
-    // 效果：
-    // - 正常有内容的响应：几乎零延迟地把 message_start 和第一个真实事件一起放行，
-    //   真实流式体验不受影响。
-    // - 完全空的响应：_generateContentStreamRaw 在结束前会抛出
-    //   isEmptyUpstreamResponse 错误而不产出第二个事件；此时 message_start 从未被
-    //   转发给调用方，调用方（handleStreamRequest）尚未向客户端写入任何数据，
-    //   可以安全地整体重试（不会出现同一个 SSE 响应里出现两个 message_start）。
+    // 明文思考和正文都实时转发。仅在没有可见增量时暂存协议头，保留空流的重试机会。
+    // 任何 SSE 发出后，上层只报告后续错误，不从头重放。
     async * generateContentStream(model, requestBody) {
-        const rawGenerator = this._generateContentStreamRaw(model, requestBody);
-
-        const first = await rawGenerator.next();
-        if (first.done) {
-            return;
-        }
-
-        // first.value 预期是 message_start；先缓存，等确认有后续真实事件再一起放行。
-        const pendingMessageStart = first.value;
-        let flushedMessageStart = false;
-
-        while (true) {
-            const { value, done } = await rawGenerator.next();
-            if (done) break;
-
-            if (!flushedMessageStart) {
-                yield pendingMessageStart;
-                flushedMessageStart = true;
+        const pending = [];
+        let committed = false;
+        for await (const event of this._generateContentStreamRaw(model, requestBody)) {
+            if (!committed) {
+                const hasText = event.type === 'content_block_delta' &&
+                    event.delta?.type === 'text_delta' && !isWhitespaceOnly(event.delta.text);
+                const hasThinking = event.type === 'content_block_delta' &&
+                    event.delta?.type === 'thinking_delta' && !isWhitespaceOnly(event.delta.thinking);
+                const hasTool = event.type === 'content_block_start' && event.content_block?.type === 'tool_use';
+                // 显式 max_tokens / content_filter 即使没有正文也是有效的终止结果。
+                if (!hasText && !hasThinking && !hasTool && event.type !== 'message_delta') {
+                    pending.push(event);
+                    continue;
+                }
+                committed = true;
+                yield* pending;
+                pending.length = 0;
             }
-            yield value;
+            yield event;
         }
     }
 
@@ -3806,30 +3559,20 @@ async saveCredentialsToFile(filePath, newData) {
             let outputTokens = 0;
 
             // 1) Content blocks (text/thinking) first.
-            let hasTextContent = false;
-            let hasThinkingContent = false;
             if (Array.isArray(content)) {
                 for (const block of content) {
                     if (!block || typeof block !== 'object') continue;
-                    if (block.type === 'text' && typeof block.text === 'string') {
-                        contentArray.push({ type: 'text', text: block.text });
-                        outputTokens += this.countTextTokens(block.text);
-                        if (!isWhitespaceOnly(block.text)) hasTextContent = true;
-                    } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+                    if (block.type === 'thinking' && typeof block.thinking === 'string') {
                         contentArray.push({ type: 'thinking', thinking: block.thinking });
                         outputTokens += this.countTextTokens(block.thinking);
-                        if (block.thinking) hasThinkingContent = true;
-                    } else if (typeof block.text === 'string' && block.text) {
-                        // Best-effort fallback for unknown blocks carrying plain text.
+                    } else if (typeof block.text === 'string' && (block.type === 'text' || block.text)) {
                         contentArray.push({ type: 'text', text: block.text });
                         outputTokens += this.countTextTokens(block.text);
-                        if (!isWhitespaceOnly(block.text)) hasTextContent = true;
                     }
                 }
             } else if (content) {
                 contentArray.push({ type: "text", text: content });
                 outputTokens += this.countTextTokens(content);
-                if (!isWhitespaceOnly(content)) hasTextContent = true;
             }
 
             // 2) Append tool_use blocks (if any).
@@ -3856,12 +3599,6 @@ async saveCredentialsToFile(filePath, newData) {
                     outputTokens += this.countTextTokens(tc.function.arguments);
                 }
                 stopReason = "tool_use"; // Set stop_reason to "tool_use" when toolCalls exist
-            }
-
-            if (hasThinkingContent && !hasTextContent && (!toolCalls || toolCalls.length === 0)) {
-                contentArray.push({ type: 'text', text: ' ' });
-                outputTokens += this.countTextTokens(' ');
-                stopReason = "max_tokens";
             }
 
             return {
