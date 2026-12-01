@@ -46,7 +46,7 @@ const KIRO_CONSTANTS = {
     REFRESH_URL: 'https://prod.{{region}}.auth.desktop.kiro.dev/refreshToken',
     REFRESH_IDC_URL: 'https://oidc.{{region}}.amazonaws.com/token',
     BASE_URL: 'https://q.{{region}}.amazonaws.com/',
-    BASE_RUNTIME_URL: 'https://q.{{region}}.amazonaws.com/',
+    BASE_RUNTIME_URL: 'https://runtime.us-east-1.kiro.dev/',
     CONTROL_PLANE_BASE_URL: 'https://management.{{region}}.kiro.dev/',
     CODEWHISPERER_BASE_URL: 'https://codewhisperer.{{region}}.amazonaws.com/',
     // 兼容旧路径回退
@@ -72,7 +72,6 @@ const KIRO_CONSTANTS = {
     TARGET_LIST_AVAILABLE_MODELS: 'KiroControlPlaneBearerService.ListAvailableModels',
     AUTH_METHOD_SOCIAL: 'social',
     CHAT_TRIGGER_TYPE_MANUAL: 'MANUAL',
-    ORIGIN_AI_EDITOR: 'KIRO_CLI',
     ORIGIN_KIRO_CLI: 'KIRO_CLI',
     TOTAL_CONTEXT_TOKENS: 200000, // Claude Sonnet 4.5 actual context is 200K
 };
@@ -1596,7 +1595,7 @@ async saveCredentialsToFile(filePath, newData) {
                             ? `${systemPrompt}\n\n${firstUserPayload.text}${firstImagePlaceholder ? `\n${firstImagePlaceholder}` : ''}`
                             : `${systemPrompt}${firstImagePlaceholder ? `\n${firstImagePlaceholder}` : ''}`,
                         modelId: codewhispererModel,
-                        origin: KIRO_CONSTANTS.ORIGIN_AI_EDITOR,
+                        origin: KIRO_CONSTANTS.ORIGIN_KIRO_CLI,
                     }
                 };
                 if (firstUserPayload.images.length > 0) {
@@ -1611,7 +1610,7 @@ async saveCredentialsToFile(filePath, newData) {
                     userInputMessage: {
                         content: systemPrompt,
                         modelId: codewhispererModel,
-                        origin: KIRO_CONSTANTS.ORIGIN_AI_EDITOR,
+                        origin: KIRO_CONSTANTS.ORIGIN_KIRO_CLI,
                     }
                 });
             }
@@ -1630,7 +1629,7 @@ async saveCredentialsToFile(filePath, newData) {
                 let userInputMessage = {
                     content: '',
                     modelId: codewhispererModel,
-                    origin: KIRO_CONSTANTS.ORIGIN_AI_EDITOR
+                    origin: KIRO_CONSTANTS.ORIGIN_KIRO_CLI
                 };
                 let imageCount = 0;
                 let toolResults = [];
@@ -1876,7 +1875,7 @@ async saveCredentialsToFile(filePath, newData) {
         const userInputMessage = {
             content: currentContent,
             modelId: codewhispererModel,
-            origin: KIRO_CONSTANTS.ORIGIN_AI_EDITOR
+            origin: KIRO_CONSTANTS.ORIGIN_KIRO_CLI
         };
 
         // 只有当 images 非空时才添加
@@ -3988,9 +3987,8 @@ async saveCredentialsToFile(filePath, newData) {
 
         await this._prepareAccessTokenForRequest('getUsageLimits');
 
-        let usageLimitsUrl = this.baseUrl;
-        // 若用户自定义了带 /generateAssistantResponse 后缀的 URL，归一化到根路径 /
-        usageLimitsUrl = usageLimitsUrl.replace(/\/generateAssistantResponse$/i, '/');
+        // 用量查询走账号所在区域的 Q 端点，不复用生成端点。
+        const usageLimitsUrl = KIRO_CONSTANTS.BASE_URL.replace('{{region}}', this.region);
 
         const requestData = {
             origin: KIRO_CONSTANTS.ORIGIN_KIRO_CLI,
