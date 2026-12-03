@@ -21,11 +21,12 @@ after(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 process.chdir(root);
-for (const dir of ['configs', 'src/plugins/api-potluck', 'src/plugins/disabled-probe', 'src/plugins-user/review-user']) {
+for (const dir of ['configs', 'src/plugins/api-potluck', 'src/plugins/default-auth', 'src/plugins/disabled-probe', 'src/plugins-user/review-user']) {
     await fs.mkdir(dir, { recursive: true });
 }
 await fs.writeFile('package.json', '{"type":"module"}');
 await fs.writeFile('src/plugins/api-potluck/index.js', "export default {name:'api-potluck'};");
+await fs.writeFile('src/plugins/default-auth/index.js', "export default {name:'default-auth'};");
 await fs.writeFile('src/plugins/disabled-probe/index.js', "export default {name:'disabled-probe'};");
 await fs.writeFile('src/plugins-user/review-user/index.js', `
     import { writeFileSync } from 'node:fs';
@@ -38,11 +39,12 @@ await fs.writeFile('configs/pwd', password);
 await fs.writeFile('configs/token-store.json', JSON.stringify({ tokens: { [token]: { expiryTime: Date.now() + 120000 } } }));
 await fs.writeFile('configs/normal-credentials.json', '{"test":"normal-provider-file"}');
 await fs.writeFile('configs/plugins.json', JSON.stringify({ plugins: {
-    'api-potluck': { enabled: true }, 'disabled-probe': { enabled: false }, 'review-user': { enabled: false }
+    'api-potluck': { enabled: true }, 'default-auth': { enabled: true }, 'disabled-probe': { enabled: false }, 'review-user': { enabled: false }
 } }));
 
 const { PluginManager, discoverPlugins, getPluginManager } = await import('../../src/core/plugin-manager.js');
 const { default: potluck } = await import('../../src/plugins/api-potluck/index.js');
+const { default: defaultAuth } = await import('../../src/plugins/default-auth/index.js');
 const { handlePotluckApiRoutes } = await import('../../src/plugins/api-potluck/api-routes.js');
 const { createKey } = await import('../../src/plugins/api-potluck/key-manager.js');
 const { createRequestHandler } = await import('../../src/handlers/request-handler.js');
@@ -53,8 +55,9 @@ const { CONFIG } = await import('../../src/core/config-manager.js');
 CONFIG.LOGIN_MIN_INTERVAL = 1;
 
 const manager = getPluginManager();
-// Use the REAL builtin handler, with only its deployment directory relocated.
+// Use the real built-in handlers.
 manager.register({ ...potluck, _baseDir: path.join(root, 'src/plugins/api-potluck') });
+manager.register({ ...defaultAuth, _baseDir: path.join(root, 'src/plugins/default-auth') });
 await discoverPlugins();
 await manager.initAll({ UI_ENABLED: false, MODEL_PROVIDER: 'test' });
 const originalSetInterval = globalThis.setInterval;
@@ -74,7 +77,10 @@ try {
 const packageHash = await getPluginPackageHash(path.join(root, 'src/plugins-user/review-user'));
 const unrelatedReceipt = await createPluginApproval('different-plugin', packageHash);
 const keyFile = path.join(root, '.private/plugin-approval.key');
-const appConfig = { UI_ENABLED: false, MODEL_PROVIDER: 'test', SYSTEM_PROMPT_FILE_PATH: 'configs/input_system_prompt.txt' };
+const appConfig = {
+    UI_ENABLED: false, MODEL_PROVIDER: 'test', SYSTEM_PROMPT_FILE_PATH: 'configs/input_system_prompt.txt',
+    REQUIRED_API_KEY: 'fixture-configured-query-key'
+};
 server = http.createServer(createRequestHandler(appConfig, null));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -87,6 +93,26 @@ async function request(url, options = {}) {
 async function post(url, data) {
     return request(url, { method: 'POST', headers: { ...bearer(token), 'content-type': 'application/json' }, body: JSON.stringify(data) });
 }
+
+test('request and default auth logs omit API key values without changing authentication', async (t) => {
+    const info = t.mock.method(logger, 'info', () => {});
+    const rejectedKeys = ['fixture-rejected-query', 'fixture-rejected-goog', 'fixture-rejected-api'];
+    const route = '/v1/logging-regression';
+    const denied = await request(`${route}?key=${rejectedKeys[0]}`, {
+        headers: { 'x-goog-api-key': rejectedKeys[1], 'x-api-key': rejectedKeys[2] }
+    });
+    assert.equal(denied.status, 401);
+    const accepted = await request(`${route}?key=${appConfig.REQUIRED_API_KEY}`);
+    assert.equal(accepted.status, 404); // Valid key proceeds to normal routing.
+
+    const messages = info.mock.calls.map(({ arguments: args }) => args.join(' '));
+    assert.equal(messages.filter(message => message === `[Server] Received request: GET ${route}`).length, 2);
+    assert.ok(messages.some(message => message.includes('[Default Auth] Unauthorized request.') &&
+        message.includes('x-api-key=present, x-goog-api-key=present')));
+    for (const secret of [...rejectedKeys, appConfig.REQUIRED_API_KEY]) {
+        assert.ok(!messages.some(message => message.includes(secret)), 'An API key value was logged');
+    }
+});
 
 for (const code of ['ENOSPC', 'EACCES', 'EROFS']) {
     test(`config persistence failure (${code}) aborts init instead of enabling disabled builtins`, async () => {

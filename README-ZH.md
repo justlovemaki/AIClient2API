@@ -165,6 +165,7 @@
     </td>
   </tr>
 -->
+  <!-- AxisNow 赞助信息
   <tr>
     <td width="25%" align="center" valign="middle">
       <a href="https://www.axisnow.io/zh">
@@ -175,7 +176,8 @@
       <a href="https://www.axisnow.io/zh">AxisNow</a> 保护并加速网站与 API，兼顾中国大陆及全球的访问体验，并通过客户端 SDK，将加速与安全能力延伸至原生/移动 App — <strong>自建私有部署 CDN｜订阅式高防 CDN｜自主可控、灵活组合的 CDN 网络。</strong>
     </td>
   </tr>
-  <!-- APIMart 赞助信息（暂时隐藏）
+  -->
+  <!-- APIMart 赞助信息
   <tr>
     <td width="25%" align="center" valign="middle">
       <a href="https://go.apimart.ai/gh-aiclient2api">

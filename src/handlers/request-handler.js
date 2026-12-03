@@ -119,8 +119,8 @@ export function createRequestHandler(config, providerPoolManager) {
                     const uiHandled = await handleUIApiRequests(method, path, req, res, currentConfig, providerPoolManager);
                     if (uiHandled) return;
 
-                    // logger.info(`\n${new Date().toLocaleString()}`);
-                    logger.info(`[Server] Received request: ${req.method} http://${req.headers.host}${req.url}`);
+                    // Query parameters can contain API keys. Log only the method and path.
+                    logger.info(`[Server] Received request: ${method} ${path}`);
 
                     // Health check endpoint
                     if (method === 'GET' && path === '/health') {

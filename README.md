@@ -165,6 +165,7 @@
     </td>
   </tr>
 -->
+  <!-- AxisNow sponsorship
   <tr>
     <td width="25%" align="center" valign="middle">
       <a href="https://www.axisnow.io">
@@ -175,7 +176,8 @@
       <a href="https://www.axisnow.io">AxisNow</a> protects and accelerates websites and APIs while delivering an optimized access experience across mainland China and the rest of the world. Through its client SDK, AxisNow extends acceleration and security capabilities to native/mobile apps — <strong>self-hosted private CDN｜subscription-based DDoS-protected CDN｜independently controlled, flexibly composable CDN networks.</strong>
     </td>
   </tr>
-  <!-- APIMart sponsorship (temporarily hidden)
+  -->
+  <!-- APIMart sponsorship
   <tr>
     <td width="25%" align="center" valign="middle">
       <a href="https://go.apimart.ai/gh-aiclient2api">
