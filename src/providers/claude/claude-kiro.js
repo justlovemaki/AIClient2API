@@ -221,11 +221,18 @@ function kiroResponseFailure(code, label) {
     });
 }
 
-function resolveKiroStopReason(reason) {
+function resolveKiroStopReason(reason, calls) {
+    // 部分 Kiro 上游会在完整帧结束后直接 EOF，不发送 metadataEvent。
+    if (reason == null) {
+        for (const call of calls.values()) {
+            // 非占位工具帧必须由 finalizeKiroToolEvents 校验，不能被当作普通文本收尾。
+            if (call.name !== KIRO_PLACEHOLDER_TOOL_NAME) return 'tool_use';
+        }
+        return 'end_turn';
+    }
     const mapped = KIRO_STOP_REASONS.get(reason);
     if (!mapped) {
-        throw kiroResponseFailure('KIRO_INCOMPLETE_STREAM', reason
-            ? `unknown upstream stop reason: ${reason}` : 'upstream stream ended without metadataEvent.stopReason');
+        throw kiroResponseFailure('KIRO_UNKNOWN_STOP_REASON', `unknown upstream stop reason: ${reason}`);
     }
     if (mapped === 'content_filter') {
         logger.warn(`[Kiro] Upstream ended generation with metadataEvent.stopReason=${reason}; preserving content_filter (not retryable).`);
@@ -270,6 +277,10 @@ function finalizeKiroToolEvents(calls, stopReason, toolNameMaps) {
         throw kiroResponseFailure('KIRO_INCOMPLETE_TOOL_CALL', 'upstream ended with TOOL_USE but returned no callable tool');
     }
     return result;
+}
+
+function isKiroEventStreamFrameLength(totalLen, headersLen) {
+    return totalLen >= 16 && totalLen <= 16 * 1024 * 1024 && headersLen <= totalLen - 16;
 }
 
 function emitNativeKiroReasoning(config) {
@@ -2026,7 +2037,10 @@ async saveCredentialsToFile(filePath, newData) {
 
         // 1. 优先尝试标准 AWS Event Stream 二进制帧解析（与 decode_eventstream.py 一致）
         const { events: frameEvents, remaining } = this.parseAwsEventStreamBuffer(rawBuf);
-        if (frameEvents.length > 0 && remaining.length > 0) {
+        // 即使第一帧就被截断，也不能让文本回退从半帧中提取正文并假装成功。
+        const startsWithFrame = rawBuf.length >= 8 && isKiroEventStreamFrameLength(
+            rawBuf.readUInt32BE(0), rawBuf.readUInt32BE(4));
+        if ((frameEvents.length > 0 || startsWithFrame) && remaining.length > 0) {
             throw kiroResponseFailure('KIRO_INCOMPLETE_STREAM', 'upstream stream ended with a partial event frame');
         }
         if (frameEvents.length > 0) {
@@ -2070,29 +2084,30 @@ async saveCredentialsToFile(filePath, newData) {
                 let searchPos = 0;
                 while ((searchPos = potentialJsonBlock.indexOf('}', searchPos + 1)) !== -1) {
                     const jsonCandidate = potentialJsonBlock.substring(0, searchPos + 1).trim();
+                    let eventData;
                     try {
-                        const eventData = JSON.parse(jsonCandidate);
-
-                        if (typeof eventData.stopReason === 'string' && eventData.stopReason.trim()) {
-                            upstreamStopReason = eventData.stopReason.trim().toUpperCase();
-                        } else if (eventData.toolUseId || eventData.input !== undefined || eventData.stop !== undefined) {
-                            accumulateKiroToolEvent(pendingToolCalls, eventData);
-                        } else if (eventData.reasoningText !== undefined || eventData.text !== undefined || eventData.redactedContent !== undefined) {
-                            sawReasoning = true;
-                            const text = eventData.reasoningText ?? eventData.text;
-                            if (typeof text === 'string' && emitNativeKiroReasoning(this.config)) reasoningContent += text;
-                        } else if (!eventData.followupPrompt && eventData.content) {
-                            fullContent += eventData.content;
-                        }
-                        break;
-                    } catch (e) {
+                        eventData = JSON.parse(jsonCandidate);
+                    } catch {
                         continue;
                     }
+
+                    if (typeof eventData.stopReason === 'string' && eventData.stopReason.trim()) {
+                        upstreamStopReason = eventData.stopReason.trim().toUpperCase();
+                    } else if (eventData.toolUseId || eventData.input !== undefined || eventData.stop !== undefined) {
+                        accumulateKiroToolEvent(pendingToolCalls, eventData);
+                    } else if (eventData.reasoningText !== undefined || eventData.text !== undefined || eventData.redactedContent !== undefined) {
+                        sawReasoning = true;
+                        const text = eventData.reasoningText ?? eventData.text;
+                        if (typeof text === 'string' && emitNativeKiroReasoning(this.config)) reasoningContent += text;
+                    } else if (!eventData.followupPrompt && eventData.content) {
+                        fullContent += eventData.content;
+                    }
+                    break;
                 }
             }
         }
 
-        const stopReason = resolveKiroStopReason(upstreamStopReason);
+        const stopReason = resolveKiroStopReason(upstreamStopReason, pendingToolCalls);
         for (const { id, name, args } of finalizeKiroToolEvents(pendingToolCalls, stopReason)) {
             toolCalls.push({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
         }
@@ -2610,8 +2625,7 @@ async saveCredentialsToFile(filePath, newData) {
             const headersLen = buffer.readUInt32BE(offset + 4);
 
             // 帧头合法性检查：非法则丢一字节重新同步（容错）
-            if (totalLen < 16 || totalLen > 16 * 1024 * 1024 ||
-                headersLen > totalLen - 16) {
+            if (!isKiroEventStreamFrameLength(totalLen, headersLen)) {
                 offset += 1;
                 continue;
             }
@@ -3305,7 +3319,7 @@ async saveCredentialsToFile(filePath, newData) {
                 streamState.buffer = '';
             }
 
-            const stopReason = resolveKiroStopReason(upstreamStopReason);
+            const stopReason = resolveKiroStopReason(upstreamStopReason, pendingToolCalls);
             const toolCalls = finalizeKiroToolEvents(pendingToolCalls, stopReason, toolNameMaps);
             if (stopReason === 'end_turn' && !streamState.hasVisibleText) {
                 throw streamState.hasThinkingContent
