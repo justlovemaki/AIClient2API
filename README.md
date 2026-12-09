@@ -199,7 +199,21 @@
       <strong>RUNNINGHUB API</strong> — Access 400+ leading AI models via API - Seedance, Kling, MiniMax, Nano Banana, Veo, and more - at highly competitive prices.<br>
       <code>High-Concurrency Support</code> <code>Free API Testing</code> <code>End-to-End Encryption</code> · <a href="https://www.runninghub.ai/call-api?source=github"><strong>👉 Test the API for Free</strong></a><br>
       Get full-powered Seedance API access at rock-bottom prices! Our online Seedance 2.5 720p tool starts as low as RMB 0.15/second—cutting costs by 60-80%!<br>
-      <small style="color: #666;">For RunningHub discounts and free trials, contact <a href="mailto:zhenyuedong@haima.me">zhenyuedong@haima.me</a>.</small>
+      <small style="color: #666;">For RunningHub discounts and free trials, contact <a href="mailto:zhenyuedong@haima.me">zhenyuedong@haima.me</a>.</small><br>
+      <a href="https://www.runninghub.ai?inviteCode=ldxvnetd">Sign up for RunningHub via the AIClient2API invite link</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center" valign="middle">
+      <a href="https://metaso.cn/minimax-h3/?s=AIClient2API">
+        <img src="static/mita.png" alt="Metaso" width="180">
+      </a>
+    </td>
+    <td width="75%" align="left" valign="middle">
+      <strong>MiniMax H3 Video Generation API | Metaso</strong><br>
+      Metaso offers affordable MiniMax H3 video generation backed by 8,000 GPUs. Pricing starts at <strong>CNY 0.01/s</strong> for 768p and <strong>CNY 0.016/s</strong> for 1080p.<br>
+      Generate 30-second videos directly with an OpenAI-compatible API and ComfyUI support, at a lower cost than self-hosting.<br>
+      🎁 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API">Sign up via the exclusive AIClient2API link</a> to claim free credits and special discounts.
     </td>
   </tr>
   <tr>
