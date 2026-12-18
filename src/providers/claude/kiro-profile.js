@@ -13,13 +13,19 @@ export function isKiroBuilderIdAuth(authMethod) {
     return normalized === 'builder-id' || normalized === 'builderid';
 }
 
+/**
+ * 是否为外部身份提供商（External IdP）签发的企业凭证。
+ *
+ * IAM Identity Center（authMethod 为 IdC）不在此列：它和 Builder ID 一样使用 AWS SSO OIDC
+ * 签发的令牌。实测给这类令牌带上 `tokentype: EXTERNAL_IDP` 时，GetProfile、GetUsageLimits
+ * 和生成接口都会返回 403 "User is not authorized to make this call."，不带则正常。
+ */
 export function isKiroEnterpriseIdpAuth(authMethod, identityProvider = null) {
     const normalizedMethod = String(authMethod || '').toLowerCase().replace(/[_\s]/g, '-');
     const normalizedIdp = String(identityProvider || '').toLowerCase().replace(/[_\s]/g, '-');
     return normalizedMethod === 'external-idp' ||
         normalizedMethod === 'externalidp' ||
         normalizedMethod === 'enterprise' ||
-        normalizedMethod === 'idc' ||
         normalizedIdp === 'external-idp' ||
         normalizedIdp === 'externalidp' ||
         normalizedIdp === 'enterprise';
@@ -28,7 +34,7 @@ export function isKiroEnterpriseIdpAuth(authMethod, identityProvider = null) {
 /**
  * Resolve the tokentype header value according to decode docs:
  * - API_KEY when using Kiro API key (ksk_... or explicit apiKey)
- * - EXTERNAL_IDP when using Enterprise / External IdP credentials
+ * - EXTERNAL_IDP when using External IdP credentials (not IAM Identity Center)
  */
 export function resolveKiroTokenTypeHeader({ accessToken, apiKey, authMethod, identityProvider }) {
     if (typeof accessToken === 'string' && accessToken.trim() !== '') {
