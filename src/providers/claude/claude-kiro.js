@@ -221,6 +221,61 @@ function kiroResponseFailure(code, label) {
     });
 }
 
+// 对齐 kiro-cli 2.37.1 的 Error Recovery：
+// - 空响应（流结束时完全没有内容事件）做有界的同请求重试（默认 1 次）；
+// - 纯思考（有 thinking 块但没有正文/工具调用）不算空响应，不重试，按 end_turn 正常结束；
+// - 流空闲看门狗（软 60s / 硬 300s）与总超时（默认 3600s），空闲超时和瞬时流错误在尚未产出内容时有界重试。
+function kiroRecoveryPolicy(config) {
+    const readNumber = (value, fallback) => {
+        if (value === undefined || value === null || Number.isNaN(Number(value))) return fallback;
+        return Math.max(0, Number(value));
+    };
+    return {
+        emptyMaxRetries: Math.floor(readNumber(config?.KIRO_EMPTY_RESPONSE_MAX_RETRIES, 1)),
+        emptyRetryDelayMs: readNumber(config?.KIRO_EMPTY_RESPONSE_RETRY_DELAY_MS ?? config?.EMPTY_RESPONSE_RETRY_DELAY_MS, 800),
+        idleSoftTimeoutMs: readNumber(config?.KIRO_STREAM_IDLE_SOFT_TIMEOUT_MS, 60000),
+        idleHardTimeoutMs: readNumber(config?.KIRO_STREAM_IDLE_HARD_TIMEOUT_MS, 300000),
+        totalTimeoutMs: readNumber(config?.KIRO_STREAM_TOTAL_TIMEOUT_MS, 3600000),
+        streamRecoveryMaxRetries: Math.floor(readNumber(config?.KIRO_STREAM_RECOVERY_MAX_RETRIES, 1)),
+        streamRecoveryDelayMs: readNumber(config?.KIRO_STREAM_RECOVERY_RETRY_DELAY_MS, 1000),
+    };
+}
+
+function kiroEmptyResponseRetryPolicy(config) {
+    const policy = kiroRecoveryPolicy(config);
+    return { maxRetries: policy.emptyMaxRetries, delayMs: policy.emptyRetryDelayMs };
+}
+
+const KIRO_RETRYABLE_EXCEPTION_TYPES = /^(internalServerException|serviceUnavailableException|throttlingException|modelStreamErrorException|modelTimeoutException|internalServerError|serviceUnavailable|throttling)$/i;
+
+function isKiroRetryableStreamException(error) {
+    if (!error) return false;
+    if (error.kiroTransientStreamError) return true;
+    const exceptionType = error.kiroExceptionType || '';
+    if (KIRO_RETRYABLE_EXCEPTION_TYPES.test(exceptionType)) return true;
+    const status = error.response?.status ?? error.status;
+    if (typeof status === 'number' && status >= 500 && status < 600) return true;
+    return false;
+}
+
+function isKiroRecoverableStreamError(error) {
+    if (!error) return false;
+    if (error.kiroStreamTimeout) return !error.kiroStreamTerminal;
+    return isKiroRetryableStreamException(error);
+}
+
+function withKiroTimeout(promise, ms, makeError) {
+    if (!Number.isFinite(ms)) return promise;
+    if (ms <= 0) return Promise.reject(makeError());
+    let timer;
+    const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(makeError()), ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
+}
+
 function resolveKiroStopReason(reason, calls) {
     // 部分 Kiro 上游会在完整帧结束后直接 EOF，不发送 metadataEvent。
     if (reason == null) {
@@ -2567,39 +2622,51 @@ async saveCredentialsToFile(filePath, newData) {
         
         // Estimate input tokens before making the API call
         let inputTokens = this.estimateInputTokens(requestBody);
-        
-        const response = await this.callApi('', finalModel, requestBody);
+        const retryPolicy = kiroEmptyResponseRetryPolicy(this.config);
 
         try {
-            const { responseText, reasoningText, sawReasoning, stopReason, toolCalls, tokenUsage } = this._processApiResponse(response);
+            for (let attempt = 0; ; attempt++) {
+                const response = await this.callApi('', finalModel, requestBody);
+                const { responseText, reasoningText, sawReasoning, stopReason, toolCalls, tokenUsage } = this._processApiResponse(response);
 
-            if (tokenUsage && Number.isFinite(Number(tokenUsage.uncachedInputTokens))) {
-                inputTokens = Number(tokenUsage.uncachedInputTokens);
-            }
-
-            const thinkingType = requestBody?.thinking?.type;
-            const thinkingRequested = typeof thinkingType === 'string' &&
-                (thinkingType.toLowerCase() === 'enabled' || thinkingType.toLowerCase() === 'adaptive');
-            let contentForClaude;
-            if (reasoningText) {
-                const blocks = [{ type: 'thinking', thinking: reasoningText }];
-                if (responseText) {
-                    blocks.push(...(thinkingRequested ? this._toClaudeContentBlocksFromKiroText(responseText) : [{ type: 'text', text: responseText }]));
+                if (tokenUsage && Number.isFinite(Number(tokenUsage.uncachedInputTokens))) {
+                    inputTokens = Number(tokenUsage.uncachedInputTokens);
                 }
-                contentForClaude = blocks;
-            } else {
-                contentForClaude = thinkingRequested
-                    ? this._toClaudeContentBlocksFromKiroText(responseText)
-                    : responseText;
+
+                const thinkingType = requestBody?.thinking?.type;
+                const thinkingRequested = typeof thinkingType === 'string' &&
+                    (thinkingType.toLowerCase() === 'enabled' || thinkingType.toLowerCase() === 'adaptive');
+                let contentForClaude;
+                if (reasoningText) {
+                    const blocks = [{ type: 'thinking', thinking: reasoningText }];
+                    if (responseText) {
+                        blocks.push(...(thinkingRequested ? this._toClaudeContentBlocksFromKiroText(responseText) : [{ type: 'text', text: responseText }]));
+                    }
+                    contentForClaude = blocks;
+                } else {
+                    contentForClaude = thinkingRequested
+                        ? this._toClaudeContentBlocksFromKiroText(responseText)
+                        : responseText;
+                }
+                const responseMessage = this.buildClaudeResponse(contentForClaude, false, 'assistant', model, toolCalls, inputTokens);
+                const hasVisibleText = responseMessage.content.some(block => block.type === 'text' && !isWhitespaceOnly(block.text));
+                const hasThinking = sawReasoning || responseMessage.content.some(block => block.type === 'thinking');
+                const isTrulyEmpty = stopReason === 'end_turn' && toolCalls.length === 0 && !hasVisibleText && !hasThinking;
+                if (isTrulyEmpty) {
+                    if (attempt < retryPolicy.maxRetries) {
+                        logger.warn(`[Kiro] Upstream returned empty response (no content events); retrying (${attempt + 1}/${retryPolicy.maxRetries})...`);
+                        if (retryPolicy.delayMs > 0) await new Promise(r => setTimeout(r, retryPolicy.delayMs));
+                        continue;
+                    }
+                    throw createKiroEmptyResponseError();
+                }
+                if (stopReason === 'end_turn' && toolCalls.length === 0 && !hasVisibleText && hasThinking) {
+                    // 对齐 kiro-cli 2.37.1：流内已有思考块，不算空响应，不重试，正常结束本轮。
+                    logger.warn('[Kiro] Upstream returned thinking-only response (no visible text); finishing with end_turn.');
+                }
+                responseMessage.stop_reason = stopReason;
+                return responseMessage;
             }
-            const responseMessage = this.buildClaudeResponse(contentForClaude, false, 'assistant', model, toolCalls, inputTokens);
-            if (stopReason === 'end_turn' && toolCalls.length === 0 &&
-                !responseMessage.content.some(block => block.type === 'text' && !isWhitespaceOnly(block.text))) {
-                throw sawReasoning || responseMessage.content.some(block => block.type === 'thinking')
-                    ? kiroResponseFailure('THINKING_ONLY_RESPONSE', 'thinking-only response') : createKiroEmptyResponseError();
-            }
-            responseMessage.stop_reason = stopReason;
-            return responseMessage;
         } catch (error) {
             logger.error('[Kiro] Error in generateContent:', error);
             throw error;
@@ -2826,8 +2893,21 @@ async saveCredentialsToFile(filePath, newData) {
 
         const requestUrl = model.startsWith('amazonq') ? (this.amazonQUrl || this.baseUrl) : this.baseUrl;
 
+        const recoveryPolicy = kiroRecoveryPolicy(this.config);
+        const streamStartedAt = Date.now();
+        const makeStreamTimeoutError = (kind) => {
+            const label = kind === 'total'
+                ? `response timed out after ${Math.round(recoveryPolicy.totalTimeoutMs / 1000)}s`
+                : `response stream idle timeout after ${Math.round(recoveryPolicy.idleHardTimeoutMs / 1000)}s`;
+            const err = kiroResponseFailure(kind === 'total' ? 'KIRO_STREAM_TOTAL_TIMEOUT' : 'KIRO_STREAM_IDLE_TIMEOUT', label);
+            err.kiroStreamTimeout = true;
+            err.kiroStreamTerminal = kind === 'total';
+            return err;
+        };
+
         let stream = null;
         let releaseThrottle = () => {};
+        let clearStreamWatchdog = () => {};
         // catch 需要根据该状态判断能否安全地从头重试，因此必须与 try/catch 同级。
         // 一旦产出过内容，流中途断线就不能重发（会导致内容重复/错位）。
         let hasYieldedContent = false;
@@ -2840,13 +2920,83 @@ async saveCredentialsToFile(filePath, newData) {
                 responseType: 'stream'
             };
             this._applySidecar(axiosConfig);
+            const abortController = new AbortController();
+            axiosConfig.signal = abortController.signal;
             releaseThrottle = await acquireKiroRequestSlot(this.config);
-            const response = await this._requestWithBuilderEndpointRouting(axiosConfig, requestData);
+            let requestWaitMs = recoveryPolicy.idleHardTimeoutMs > 0 ? recoveryPolicy.idleHardTimeoutMs : Infinity;
+            let requestTimeoutKind = 'idle';
+            if (recoveryPolicy.totalTimeoutMs > 0) {
+                const totalRemaining = Math.max(0, recoveryPolicy.totalTimeoutMs - (Date.now() - streamStartedAt));
+                if (totalRemaining < requestWaitMs) {
+                    requestWaitMs = totalRemaining;
+                    requestTimeoutKind = 'total';
+                }
+            }
+            const response = await withKiroTimeout(
+                this._requestWithBuilderEndpointRouting(axiosConfig, requestData),
+                requestWaitMs,
+                () => {
+                    try { abortController.abort(); } catch (e) { /* ignore */ }
+                    return makeStreamTimeoutError(requestTimeoutKind);
+                }
+            );
 
             stream = response.data;
             let buffer = Buffer.alloc(0);
 
-            for await (const chunk of stream) {
+            // 对齐 kiro-cli 2.37.1 的流空闲看门狗：
+            // 软超时（默认 60s）只记录卡顿告警，硬超时（默认 300s）取消请求并交给上层有界重试；
+            // 总超时（默认 3600s）是终止性错误。
+            const idleSoftMs = recoveryPolicy.idleSoftTimeoutMs;
+            const idleHardMs = recoveryPolicy.idleHardTimeoutMs;
+            const totalTimeoutMs = recoveryPolicy.totalTimeoutMs;
+            const iterator = stream[Symbol.asyncIterator]();
+            let lastActivityAt = Date.now();
+            let softTimer = null;
+            const clearSoftTimer = () => {
+                if (softTimer) {
+                    clearTimeout(softTimer);
+                    softTimer = null;
+                }
+            };
+            const armSoftTimer = () => {
+                clearSoftTimer();
+                if (idleSoftMs > 0 && (idleHardMs <= 0 || idleSoftMs < idleHardMs)) {
+                    softTimer = setTimeout(() => {
+                        logger.warn(`[Kiro] Response stream stalled for ${Math.round(idleSoftMs / 1000)}s (soft idle threshold; hard threshold ${Math.round(idleHardMs / 1000)}s).`);
+                    }, idleSoftMs);
+                }
+            };
+            clearStreamWatchdog = clearSoftTimer;
+            armSoftTimer();
+
+            while (true) {
+                const now = Date.now();
+                let waitMs = Infinity;
+                let timeoutKind = 'idle';
+                if (idleHardMs > 0) {
+                    waitMs = Math.max(0, idleHardMs - (now - lastActivityAt));
+                }
+                if (totalTimeoutMs > 0) {
+                    const totalRemaining = Math.max(0, totalTimeoutMs - (now - streamStartedAt));
+                    if (totalRemaining <= waitMs) {
+                        waitMs = totalRemaining;
+                        timeoutKind = 'total';
+                    }
+                }
+                const next = await withKiroTimeout(
+                    iterator.next(),
+                    waitMs,
+                    () => {
+                        try { abortController.abort(); } catch (e) { /* ignore */ }
+                        return makeStreamTimeoutError(timeoutKind);
+                    }
+                );
+                if (next.done) break;
+                const chunk = next.value;
+                lastActivityAt = Date.now();
+                armSoftTimer();
+
                 const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
                 buffer = buffer.length === 0 ? chunkBuf : Buffer.concat([buffer, chunkBuf]);
                 
@@ -2857,7 +3007,12 @@ async saveCredentialsToFile(filePath, newData) {
                 // 不按内容去重：相邻两个相同文本帧也可能是合法增量。
                 for (const event of events) {
                     if (event.type === 'exception' && event.data?.error) {
-                        throw event.data.error;
+                        const exceptionError = event.data.error;
+                        if (isKiroRetryableStreamException(exceptionError)) {
+                            exceptionError.kiroTransientStreamError = true;
+                            logger.warn(`[Kiro] Upstream stream exception (${exceptionError.kiroExceptionType || exceptionError.message}); eligible for bounded stream recovery.`);
+                        }
+                        throw exceptionError;
                     } else if (event.type === 'invalidState') {
                         const invalidErr = new Error(`[Kiro] InvalidStateEvent: ${event.data?.message || event.data?.reason || 'unknown'}`);
                         invalidErr.kiroInvalidState = event.data;
@@ -2885,6 +3040,7 @@ async saveCredentialsToFile(filePath, newData) {
             }
         } catch (error) {
             // 确保出错时关闭流
+            clearStreamWatchdog();
             if (stream && typeof stream.destroy === 'function') {
                 stream.destroy();
             }
@@ -2892,6 +3048,11 @@ async saveCredentialsToFile(filePath, newData) {
             const status = error.response?.status;
             const errorCode = error.code;
             const errorMessage = error.message || '';
+
+            if (error.kiroStreamTimeout) {
+                logger.warn(`[Kiro] ${error.responseFailureLabel || error.message}; aborting stalled stream.`);
+                throw error;
+            }
             
             // 检查是否为可重试的网络错误
             const isNetworkError = isRetryableNetworkError(error);
@@ -2981,6 +3142,7 @@ async saveCredentialsToFile(filePath, newData) {
             throw error;
         } finally {
             releaseThrottle();
+            clearStreamWatchdog();
             // 确保流被关闭，释放资源
             if (stream && typeof stream.destroy === 'function') {
                 stream.destroy();
@@ -3124,9 +3286,9 @@ async saveCredentialsToFile(filePath, newData) {
             let totalContent = '';
             let outputTokens = 0;
             let upstreamTokenUsage = null;
-            const pendingToolCalls = new Map();
-            let toolNameMaps = null;
-            let upstreamStopReason = null;
+            let stopReason = null;
+            let toolCalls = [];
+            const recoveryPolicy = kiroRecoveryPolicy(this.config);
 
             const estimatedInputTokens = this.estimateInputTokens(requestBody);
 
@@ -3149,7 +3311,27 @@ async saveCredentialsToFile(filePath, newData) {
             };
 
             // 2. 流式接收并发送每个 content_block_delta
-            for await (const event of this.streamApiReal('', finalModel, requestBody)) {
+            //    对齐 kiro-cli 2.37.1 的 Error Recovery：
+            //    - 只有完全没有内容事件的空流才触发同请求重试（默认 1 次）；
+            //    - 纯思考（有 thinking 块、无正文/无工具调用）不算空响应，不重试，按 end_turn 正常结束；
+            //    - 流空闲超时/瞬时流异常在尚未产出任何内容时有界重试（流级恢复）。
+            let emptyRetriesUsed = 0;
+            let streamRecoveryUsed = 0;
+            while (true) {
+                let pendingToolCalls = new Map();
+                let toolNameMaps = null;
+                let upstreamStopReason = null;
+                totalContent = '';
+                upstreamTokenUsage = null;
+                streamState.buffer = '';
+                streamState.pendingTextBeforeThinking = '';
+                streamState.inThinking = false;
+                streamState.thinkingExtracted = false;
+                streamState.stripThinkingLeadingNewline = false;
+                streamState.stripTextLeadingNewlinesAfterThinking = false;
+
+                try {
+                for await (const event of this.streamApiReal('', finalModel, requestBody)) {
                 if (event.type === 'contextUsage' && event.contextUsagePercentage) {
                     // 捕获上下文使用百分比（包含输入和输出的总使用量）
                     contextUsagePercentage = event.contextUsagePercentage;
@@ -3159,9 +3341,9 @@ async saveCredentialsToFile(filePath, newData) {
                     // 记录后继续读；usage 与工具分片仍可能在 metadata 之后到达。
                     upstreamStopReason = event.stopReason;
                 } else if (event.type === 'reasoning') {
-                    streamState.hasThinkingContent = true;
-                    if (event.reasoning && emitNativeKiroReasoning(this.config)) {
+                    if (typeof event.reasoning === 'string' && event.reasoning.length > 0 && emitNativeKiroReasoning(this.config)) {
                         totalContent += event.reasoning;
+                        streamState.hasThinkingContent = true;
                         yield* pushEvents(createThinkingDeltaEvents(event.reasoning));
                     }
                 } else if (event.type === 'content' && event.content) {
@@ -3282,7 +3464,26 @@ async saveCredentialsToFile(filePath, newData) {
                     accumulateKiroToolEvent(pendingToolCalls, event.toolUse);
                     toolNameMaps ??= event.toolNameMaps;
                 }
-            }
+                }
+                } catch (streamError) {
+                    // 只有尚未向客户端产出任何内容（正文/思考/工具）时才能安全地重试整个流；
+                    // 一旦已有内容发出，SSE 无法撤回，只能把错误交给上层。
+                    const nothingEmitted = !streamState.hasVisibleText
+                        && !streamState.hasThinkingContent
+                        && streamState.nextBlockIndex === 0
+                        && pendingToolCalls.size === 0;
+                    if (nothingEmitted
+                        && isKiroRecoverableStreamError(streamError)
+                        && streamRecoveryUsed < recoveryPolicy.streamRecoveryMaxRetries) {
+                        streamRecoveryUsed++;
+                        logger.warn(`[Kiro] Stream interrupted (${streamError.responseFailureCode || streamError.kiroExceptionType || streamError.code || streamError.message}); retrying (${streamRecoveryUsed}/${recoveryPolicy.streamRecoveryMaxRetries})...`);
+                        if (recoveryPolicy.streamRecoveryDelayMs > 0) {
+                            await new Promise(r => setTimeout(r, recoveryPolicy.streamRecoveryDelayMs));
+                        }
+                        continue;
+                    }
+                    throw streamError;
+                }
 
             if (thinkingRequested && (streamState.inThinking || streamState.buffer || streamState.pendingTextBeforeThinking)) {
                 if (streamState.inThinking) {
@@ -3319,11 +3520,29 @@ async saveCredentialsToFile(filePath, newData) {
                 streamState.buffer = '';
             }
 
-            const stopReason = resolveKiroStopReason(upstreamStopReason, pendingToolCalls);
-            const toolCalls = finalizeKiroToolEvents(pendingToolCalls, stopReason, toolNameMaps);
-            if (stopReason === 'end_turn' && !streamState.hasVisibleText) {
-                throw streamState.hasThinkingContent
-                    ? kiroResponseFailure('THINKING_ONLY_RESPONSE', 'thinking-only response') : createKiroEmptyResponseError();
+                const attemptStopReason = resolveKiroStopReason(upstreamStopReason, pendingToolCalls);
+                const attemptToolCalls = finalizeKiroToolEvents(pendingToolCalls, attemptStopReason, toolNameMaps);
+                const hasVisibleText = streamState.hasVisibleText;
+                const hasThinkingContent = streamState.hasThinkingContent;
+                const hasToolCalls = attemptToolCalls.length > 0;
+                const isTrulyEmpty = attemptStopReason === 'end_turn'
+                    && !hasVisibleText && !hasThinkingContent && !hasToolCalls;
+                if (isTrulyEmpty && emptyRetriesUsed < recoveryPolicy.emptyMaxRetries) {
+                    emptyRetriesUsed++;
+                    logger.warn(`[Kiro] Upstream returned empty response (no content events); retrying (${emptyRetriesUsed}/${recoveryPolicy.emptyMaxRetries})...`);
+                    if (recoveryPolicy.emptyRetryDelayMs > 0) await new Promise(r => setTimeout(r, recoveryPolicy.emptyRetryDelayMs));
+                    continue;
+                }
+                if (isTrulyEmpty) {
+                    throw createKiroEmptyResponseError();
+                }
+                if (attemptStopReason === 'end_turn' && !hasVisibleText && hasThinkingContent && !hasToolCalls) {
+                    // 对齐 kiro-cli 2.37.1：流内有 thinking 块视为非空内容，不算空响应，不重试，按 end_turn 正常收尾。
+                    logger.warn('[Kiro] Upstream returned thinking-only response (no visible text); finishing stream with end_turn.');
+                }
+                stopReason = attemptStopReason;
+                toolCalls = attemptToolCalls;
+                break;
             }
 
             yield* pushEvents(stopBlock(streamState.thinkingBlockIndex));
