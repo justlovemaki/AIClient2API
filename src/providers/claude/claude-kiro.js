@@ -3321,6 +3321,7 @@ async saveCredentialsToFile(filePath, newData) {
                 let pendingToolCalls = new Map();
                 let toolNameMaps = null;
                 let upstreamStopReason = null;
+                let sawNativeReasoning = false;
                 totalContent = '';
                 upstreamTokenUsage = null;
                 streamState.buffer = '';
@@ -3341,9 +3342,9 @@ async saveCredentialsToFile(filePath, newData) {
                     // 记录后继续读；usage 与工具分片仍可能在 metadata 之后到达。
                     upstreamStopReason = event.stopReason;
                 } else if (event.type === 'reasoning') {
+                    sawNativeReasoning = true;
                     if (typeof event.reasoning === 'string' && event.reasoning.length > 0 && emitNativeKiroReasoning(this.config)) {
                         totalContent += event.reasoning;
-                        streamState.hasThinkingContent = true;
                         yield* pushEvents(createThinkingDeltaEvents(event.reasoning));
                     }
                 } else if (event.type === 'content' && event.content) {
@@ -3523,11 +3524,12 @@ async saveCredentialsToFile(filePath, newData) {
                 const attemptStopReason = resolveKiroStopReason(upstreamStopReason, pendingToolCalls);
                 const attemptToolCalls = finalizeKiroToolEvents(pendingToolCalls, attemptStopReason, toolNameMaps);
                 const hasVisibleText = streamState.hasVisibleText;
-                const hasThinkingContent = streamState.hasThinkingContent;
+                const hasThinkingContent = sawNativeReasoning || streamState.hasThinkingContent;
                 const hasToolCalls = attemptToolCalls.length > 0;
                 const isTrulyEmpty = attemptStopReason === 'end_turn'
                     && !hasVisibleText && !hasThinkingContent && !hasToolCalls;
-                if (isTrulyEmpty && emptyRetriesUsed < recoveryPolicy.emptyMaxRetries) {
+                // 即使只有空白，SSE 内容块也可能已交给外层缓冲，不能在同一流内重放。
+                if (isTrulyEmpty && streamState.nextBlockIndex === 0 && emptyRetriesUsed < recoveryPolicy.emptyMaxRetries) {
                     emptyRetriesUsed++;
                     logger.warn(`[Kiro] Upstream returned empty response (no content events); retrying (${emptyRetriesUsed}/${recoveryPolicy.emptyMaxRetries})...`);
                     if (recoveryPolicy.emptyRetryDelayMs > 0) await new Promise(r => setTimeout(r, recoveryPolicy.emptyRetryDelayMs));

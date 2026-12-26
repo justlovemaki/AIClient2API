@@ -147,6 +147,39 @@ test('stream treats thinking-only response as non-empty and does not retry', asy
     }
 });
 
+test('stream does not merge buffered whitespace from one attempt into the next', async () => {
+    const svc = makeService();
+    let calls = 0;
+    svc.streamApiReal = async function* () {
+        calls++;
+        yield { type: 'content', content: calls === 1 ? '   ' : 'unexpected retry' };
+        yield { type: 'stopReason', stopReason: 'END_TURN' };
+    };
+    const events = [];
+    await assert.rejects(async () => {
+        for await (const event of svc.generateContentStream('claude-opus-5.5', simpleRequest())) {
+            events.push(event);
+        }
+    }, { responseFailureCode: 'EMPTY_RESPONSE' });
+    assert.equal(calls, 1);
+    assert.deepEqual(events, [], 'the public stream must discard uncommitted whitespace on failure');
+});
+
+test('stream finishes without retrying or emitting suppressed native reasoning', async () => {
+    const svc = makeService({ KIRO_EMIT_REASONING: false });
+    let calls = 0;
+    svc.streamApiReal = async function* () {
+        calls++;
+        yield { type: 'reasoning', reasoning: 'hidden thinking' };
+        yield { type: 'stopReason', stopReason: 'END_TURN' };
+    };
+    const events = await collect(svc.generateContentStream('claude-opus-5.5', simpleRequest()));
+    assert.equal(calls, 1);
+    assert.deepEqual(summarize(events), { text: '', thinking: '', stopReason: 'end_turn' });
+    assert.ok(events.some(event => event.type === 'message_stop'));
+    assert.ok(!events.some(event => event.type === 'content_block_start'));
+});
+
 test('stream recovers from an idle timeout when nothing was emitted yet', async () => {
     const svc = makeService();
     let calls = 0;
