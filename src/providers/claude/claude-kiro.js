@@ -395,6 +395,7 @@ const FULL_MODEL_MAPPING = {
     "gpt-5.6-luna":"gpt-5.6-luna",
     "claude-haiku-4-5":"claude-haiku-4.5",
     "claude-haiku-4-5-20251001":"claude-haiku-4.5",
+    "claude-sonnet-5-6":"claude-sonnet-5.6",
     "claude-opus-5-5":"claude-opus-5.5",
     "claude-sonnet-5-5":"claude-sonnet-5.5",
     "claude-sonnet-5":"claude-sonnet-5",
