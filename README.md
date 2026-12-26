@@ -210,9 +210,11 @@
       </a>
     </td>
     <td width="75%" align="left" valign="middle">
-      <strong>MiniMax H3 Video Generation API | Metaso</strong><br>
-      Metaso offers affordable MiniMax H3 video generation backed by 8,000 GPUs. Pricing starts at <strong>CNY 0.01/s</strong> for 768p and <strong>CNY 0.016/s</strong> for 1080p.<br>
+      <strong>Video Generation API | Metaso</strong><br>
+      【MiniMax H3】Generate video from CNY 0.01 per second, backed by 8,000 GPUs:<br>
+      768p from <strong>CNY 0.01/s</strong> and 1080p from <strong>CNY 0.016/s</strong>.<br>
       Generate 30-second videos directly with an OpenAI-compatible API and ComfyUI support, at a lower cost than self-hosting.<br>
+      【HappyWan】Limited-time offer: <strong>42% off</strong>!<br>
       🎁 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API">Sign up via the exclusive AIClient2API link</a> to claim free credits and special discounts.
     </td>
   </tr>

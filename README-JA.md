@@ -210,9 +210,11 @@
       </a>
     </td>
     <td width="75%" align="left" valign="middle">
-      <strong>MiniMax H3 動画生成 API｜秘塔科技（Metaso）</strong><br>
-      秘塔科技は、8,000 基の GPU を活用した低価格の MiniMax H3 動画生成サービスを提供しています。768p は <strong>0.01 元/秒</strong>から、1080p は <strong>0.016 元/秒</strong>から利用できます。<br>
+      <strong>動画生成 API｜秘塔科技（Metaso）</strong><br>
+      【MiniMax H3】動画生成は 1 秒あたり 0.01 元から。8,000 基の GPU がサービスを支えます。<br>
+      768p は <strong>0.01 元/秒</strong>から、1080p は <strong>0.016 元/秒</strong>から利用できます。<br>
       30 秒の動画を直接生成でき、OpenAI 互換 API と ComfyUI に対応。ローカルで運用するよりも低コストです。<br>
+      【HappyWan】期間限定で <strong>42% オフ</strong>！<br>
       🎁 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API">AIClient2API 専用リンクから登録</a>すると、無料クレジットと限定割引を受け取れます。
     </td>
   </tr>

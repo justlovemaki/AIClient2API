@@ -46,7 +46,7 @@ const translations = {
         // Sponsors
         'sponsors.title': '项目赞助商',
         'sponsors.subtitle': '感谢以下合作伙伴对项目的支持，按赞助时间排序。',
-        'sponsors.mitaDesc': '<strong>MiniMax H3 视频生成 API｜秘塔科技</strong><br>秘塔科技提供高性价比的 MiniMax H3 视频生成服务，由 8,000 张 GPU 支撑。768P 低至 <strong>0.01 元/秒</strong>，1080P 低至 <strong>0.016 元/秒</strong>。<br>支持直出 30 秒视频、兼容 OpenAI 协议和 ComfyUI，比本地部署还便宜。<br>🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API" target="_blank" rel="noopener noreferrer">AIClient2API 专属链接注册</a>，即可领取赠送额度及专属优惠。',
+        'sponsors.mitaDesc': '<strong>视频生成 API｜秘塔科技</strong><br>【MiniMax H3】视频生成 1 分钱一秒，我们准备了 8000 张 GPU 支撑服务：<br>768P 低至 <strong>0.01 元/秒</strong>，1080P 低至 <strong>0.016 元/秒</strong>。<br>支持直出 30 秒视频，API 兼容 OpenAI 协议，支持 ComfyUI，比本地部署还便宜。<br>【HappyWan】限时折扣：<strong>5.8 折</strong>！<br>🎁 通过 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API" target="_blank" rel="noopener noreferrer">AIClient2API 专属链接注册</a>，即可领取赠送额度及专属优惠。',
         'sponsors.becomeTitle': '成为赞助商',
         'sponsors.becomeDesc': '如果您有意赞助本项目，请扫描左侧微信二维码（添加时请注明来意：赞助）。',
         'sponsors.packyDesc': 'PackyCode 是一家可靠且高效的 API 中转服务商，提供 Claude Code、Codex、Gemini 等模型的中转服务。PackyCode 为本软件用户提供特别优惠：<a href="https://www.packyapi.com/register?aff=AIClient2API" target="_blank" rel="noopener noreferrer">通过此链接注册</a>并在充值时输入 <strong>AIClient2API</strong> 优惠码，即可享受 <strong>10% 的折扣</strong>。',
@@ -1365,7 +1365,7 @@ const translations = {
         // Sponsors
         'sponsors.title': 'Project Sponsors',
         'sponsors.subtitle': 'Thanks to the following partners for supporting the project. Listed in sponsorship order.',
-        'sponsors.mitaDesc': '<strong>MiniMax H3 Video Generation API | Metaso</strong><br>Metaso offers affordable MiniMax H3 video generation backed by 8,000 GPUs. Pricing starts at <strong>CNY 0.01/s</strong> for 768p and <strong>CNY 0.016/s</strong> for 1080p.<br>Generate 30-second videos directly with an OpenAI-compatible API and ComfyUI support, at a lower cost than self-hosting.<br>🎁 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API" target="_blank" rel="noopener noreferrer">Sign up via the exclusive AIClient2API link</a> to claim free credits and special discounts.',
+        'sponsors.mitaDesc': '<strong>Video Generation API | Metaso</strong><br>【MiniMax H3】Generate video from CNY 0.01 per second, backed by 8,000 GPUs:<br>768p from <strong>CNY 0.01/s</strong> and 1080p from <strong>CNY 0.016/s</strong>.<br>Generate 30-second videos directly with an OpenAI-compatible API and ComfyUI support, at a lower cost than self-hosting.<br>【HappyWan】Limited-time offer: <strong>42% off</strong>!<br>🎁 <a href="https://metaso.cn/minimax-h3/?s=AIClient2API" target="_blank" rel="noopener noreferrer">Sign up via the exclusive AIClient2API link</a> to claim free credits and special discounts.',
         'sponsors.becomeTitle': 'Become a Sponsor',
         'sponsors.becomeDesc': 'If you are interested in sponsoring this project, please scan the WeChat QR code on the left (please indicate: Sponsorship).',
         'sponsors.packyDesc': 'PackyCode is a reliable and efficient API relay service provider for Claude Code, Codex, Gemini, and more. AIClient2API users receive a special offer: <a href="https://www.packyapi.com/register?aff=AIClient2API" target="_blank" rel="noopener noreferrer">register through this link</a> and enter the <strong>AIClient2API</strong> promo code when topping up to get <strong>10% off</strong>.',
